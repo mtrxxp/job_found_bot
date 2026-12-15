@@ -29,10 +29,12 @@ sources ──► first filter ──► dedupe ──► page details ──►
 - **LLM review.** The local model returns a score from 1 to 10, a short reason (in Russian, because that is the language
   I read) and the technologies the posting asks for that my resume lacks. Only vacancies at or above `jobs.min-score`
   go to Telegram.
-- **CV tailoring with a hallucination guard.** The model rewrites the summary, picks key skills and reorders or rewords
-  experience bullets for the posting. A code-level guard then rejects any text that adds a technology, number or claim
-  that is not in the master resume (see below). If all attempts are rejected, the CV is built from the master with a
-  deterministic reorder, so a bad model answer can never put a made-up skill on a CV.
+- **CV tailoring with flagged additions.** The model rewrites the summary, picks key skills and reorders or rewords
+  experience bullets for the posting. It may also add a few skills the posting names (soft skills, general practices,
+  closely related technologies); every addition is listed in the Telegram message so I can check that it is true.
+  Core requirements far from my stack stay in "missing". A code-level guard rejects invented numbers, seniority claims
+  and anything that is not declared (see below). If all attempts are rejected, the CV is built from the master with a
+  deterministic reorder.
 - **Telegram delivery.** One message (title, score, reason, missing skills, tailored summary, link) plus the PDF.
 - **Scheduling.** A cron job runs once a day (18:00 Europe/Warsaw by default).
 - **Containerized.** `docker-compose.prod.yml` starts the bot, PostgreSQL and Ollama (it downloads the model on first
@@ -63,20 +65,28 @@ src/main/java/dev/jobbot/
 ## How the CV guard works
 
 A small model that is asked to "tailor" a resume will happily invent things: in my first tests Qwen added
-"microservice architecture" and "commercial experience" that were nowhere in my resume. `TailoringGuard` rejects any
-generated text that contains:
-
-1. a technology, buzzword or claim from `tech-lexicon.txt` (`kafka`, `microservices`, `commercial`, `senior`, ...)
-   that is not already in the master resume;
-2. a number that is not in the master resume (years of experience cannot grow);
-3. a skill the review step itself listed as missing;
-4. a word copied from the posting that does not appear in the resume (apart from the posting's title and a few generic
-   words), which catches things like "migrating legacy systems" or "finance domain";
-5. a summary that is almost identical to the master (the model just copied it).
-
-Rejected answers are retried (up to 3 times); after that the CV falls back to the master resume with the skills and
-bullets reordered by relevance. The guard is word-based and not a proof of truthfulness, so I still read every CV
+"microservice architecture" and "commercial experience" that were nowhere in my resume. I also want the CV to mention
+what a posting asks for when I really know it but did not write it down. So the guard has two layers, and I read every CV
 before sending it.
+
+**Always strict** (checked by `TailoringGuard`):
+
+1. numbers (months, years, counts) that are not in the master resume, so experience cannot grow;
+2. seniority and exaggeration words (`senior`, `expert`, `commercial`, `scalable`, `production-grade`, ...: the `!`
+   entries of `tech-lexicon.txt`);
+3. experience bullets: they describe work at named employers, so they may only be reordered or reworded, never extended;
+4. a summary that is almost identical to the master (the model just copied it).
+
+**Flexible, but flagged**: the model may add up to 6 skills to `addedSkills` when the posting itself names them and
+they are soft skills, general practices (agile, microservices architecture) or technologies closely related to my stack.
+Each addition is checked (named in the posting, not already in the resume, no digits or seniority words) and may then
+appear in the summary and in a separate "Additional skills" group of the PDF. Anything else from the technology
+lexicon, and any other word copied from the posting, is still rejected. The Telegram message lists the added skills
+("check that this is true") and, separately, the posting's requirements that stayed missing.
+
+Rejected answers are retried (up to 3 times, with a hint and a higher temperature); after that the CV falls back to the
+master resume with the skills and bullets reordered by relevance. The guard is word-based and not a proof of
+truthfulness, which is why every CV is reviewed by a human.
 
 ## Quick start (local)
 

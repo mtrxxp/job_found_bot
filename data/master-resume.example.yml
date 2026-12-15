@@ -1,8 +1,9 @@
 # Example master resume (a fictional person). Copy it to data/master-resume.yml and replace it with your own data:
 #   cp data/master-resume.example.yml data/master-resume.yml
 # data/master-resume.yml is not committed to Git (see .gitignore).
-# For each vacancy the bot changes only the summary, the key skills, the skill order and the order/emphasis of experience bullets.
-# All facts, technologies and numbers come only from this file, so write only what is true.
+# For each vacancy the bot rewrites the summary, picks key skills, reorders skills and reorders/rewords experience bullets.
+# Numbers and experience bullets come only from this file, so write only what is true there. The bot may also add a few
+# skills that a posting names (soft skills, related technologies); they are flagged in the Telegram message for you to check.
 resume:
   name: Jane Doe
   title: Junior Java Backend Developer

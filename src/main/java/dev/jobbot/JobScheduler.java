@@ -119,7 +119,7 @@ public class JobScheduler {
                             job.getDescription(), review.missing());
                     job.setCvSummary(tailoring == null ? null : tailoring.summary());
                     byte[] cv = cvRenderer.render(tailoring, job.getTitle() + " " + job.getDescription());
-                    notifier.send(message(job));
+                    notifier.send(message(job, review, tailoring));
                     notifier.sendDocument(cvFileName(job), cv, "CV: " + job.getTitle());
                     job.markSent();
                 }
@@ -136,11 +136,19 @@ public class JobScheduler {
         return cvRenderer.fileNamePrefix() + tag + ".pdf";
     }
 
-    private static String message(JobEntity job) {
-        return "%s\nОценка: %d/10\n%s\nНе хватает: %s\n\nCV summary:\n%s\n\n%s".formatted(
-                job.getTitle(), job.getScore(), job.getReason(),
-                job.getMissing().isBlank() ? "-" : job.getMissing(),
-                job.getCvSummary() == null ? "(адаптация не прошла проверку, CV собрано из мастера)" : job.getCvSummary(),
-                job.getUrl());
+    /** The Telegram text (Russian on purpose: it is read by the user). Added skills are flagged so they can be checked. */
+    private static String message(JobEntity job, Review review, CvTailoring tailoring) {
+        List<String> added = tailoring == null || tailoring.addedSkills() == null ? List.of() : tailoring.addedSkills();
+        List<String> missing = CvTailor.remainingMissing(review.missing(), added);
+        StringBuilder sb = new StringBuilder();
+        sb.append(job.getTitle()).append("\nОценка: ").append(job.getScore()).append("/10\n").append(job.getReason());
+        sb.append("\nНе хватает: ").append(missing.isEmpty() ? "-" : String.join(", ", missing));
+        if (!added.isEmpty()) {
+            sb.append("\nДобавлено ботом в резюме (проверьте, что это правда): ").append(String.join(", ", added));
+        }
+        sb.append("\n\nCV summary:\n").append(job.getCvSummary() == null
+                ? "(адаптация не прошла проверку, CV собрано из мастера)" : job.getCvSummary());
+        sb.append("\n\n").append(job.getUrl());
+        return sb.toString();
     }
 }

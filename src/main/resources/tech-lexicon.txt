@@ -1,5 +1,10 @@
-# Technologies and words that must not appear in a tailored CV unless they are in the master resume.
-# An entry ending in * matches any word that starts with it.
+# Words that may appear in a tailored CV only under the rules below. An entry ending in * matches any word that starts with it.
+#
+# Normal entries (technologies, methods, soft skills): allowed when the master resume already has them OR when the model
+# declared them as an added skill that the posting itself names (the candidate reviews every CV and every addition is
+# listed in the Telegram message).
+#
+# Entries starting with "!" (seniority and exaggeration): never allowed unless the master resume already has the word.
 kafka
 kubernetes
 k8s
@@ -82,27 +87,27 @@ webflux
 hibernate
 kibana
 datadog
-commercial
-senior
-lead
-expert
-expertise
-extensive
-advanced
 collaborat*
 cooperat*
 cross-functional
 interoperab*
 stakeholder*
 mentor*
-leadership
-leading
 legacy
-scalab*
-robust
-enterprise*
-production
-reliab*
-high-performance
-mission-critical
-cutting-edge
+!commercial
+!senior
+!lead
+!expert
+!expertise
+!extensive
+!advanced
+!leadership
+!leading
+!scalab*
+!robust
+!enterprise*
+!production
+!reliab*
+!high-performance
+!mission-critical
+!cutting-edge

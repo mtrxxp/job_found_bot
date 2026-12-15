@@ -36,7 +36,11 @@ public class CvRenderer {
         List<String> key = keySkills(tailoring, text);
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PdfRendererBuilder builder = new PdfRendererBuilder();
-            builder.withHtmlContent(html(summary, key, orderSkills(text, key), experience(tailoring, text)), null);
+            List<SkillGroup> groups = new ArrayList<>(orderSkills(text, key));
+            if (tailoring != null && tailoring.addedSkills() != null && !tailoring.addedSkills().isEmpty()) {
+                groups.add(new SkillGroup("Additional skills", tailoring.addedSkills()));
+            }
+            builder.withHtmlContent(html(summary, key, groups, experience(tailoring, text)), null);
             builder.toStream(out);
             builder.run();
             return out.toByteArray();

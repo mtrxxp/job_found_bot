@@ -21,6 +21,41 @@ public record MasterResume(
 
     public record Education(String degree, String school, String period) {}
 
+    /**
+     * The resume as facts for the CV-tailoring prompt. The summary is split into separate sentences on purpose: when the
+     * model sees the summary as one ready paragraph it copies it back, so the tailoring never changes anything.
+     */
+    public String asFactsText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Current role: ").append(title).append('\n');
+        sb.append("Facts about the candidate (rephrase and reorder them, never repeat these sentences as they are):\n");
+        for (String fact : summaryFacts()) {
+            sb.append("- ").append(fact).append('\n');
+        }
+        sb.append("Skills:\n");
+        skills.forEach(g -> sb.append("- ").append(g.name()).append(": ")
+                .append(String.join(", ", g.items())).append('\n'));
+        sb.append("Experience:\n");
+        experience.forEach(e -> {
+            sb.append("- ").append(e.role()).append(", ").append(e.company())
+                    .append(" (").append(e.period()).append(")\n");
+            e.bullets().forEach(b -> sb.append("  * ").append(b).append('\n'));
+        });
+        sb.append("Languages: ").append(languages).append('\n');
+        return sb.toString();
+    }
+
+    /** The summary as separate sentences without the final period. */
+    List<String> summaryFacts() {
+        if (summary == null || summary.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(summary.strip().split("(?<=[.!?])\\s+(?=[A-Z])"))
+                .map(s -> s.strip().replaceAll("[.!?]+$", ""))
+                .filter(s -> !s.isBlank())
+                .toList();
+    }
+
     /** The master resume as a "candidate profile" text for the model prompt. */
     public String asProfileText() {
         StringBuilder sb = new StringBuilder();

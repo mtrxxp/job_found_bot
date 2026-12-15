@@ -71,6 +71,7 @@ public class CvDemo implements ApplicationRunner {
                 md.append("**Tailoring was rejected by the guard: CV built from the master with reordered skills.**\n\n");
             } else {
                 md.append("**Summary:** ").append(t.summary()).append("\n\n**Key skills:** ").append(t.keySkills())
+                        .append("\n\n**Added skills (verify!):** ").append(t.addedSkills())
                         .append("\n\n**Experience accepted from the model:** ").append(t.experience()).append("\n\n");
             }
             log.info("[{}] {} -> cv-demo-{}.pdf, tailoring {}", n, job.title(), n, t == null ? "REJECTED" : "accepted");

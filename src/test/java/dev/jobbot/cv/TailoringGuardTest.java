@@ -63,4 +63,24 @@ class TailoringGuardTest {
     void rejectsEmbellishments() {
         assertFalse(guard.violations("Deployed scalable services to production environments.", List.of(), "Java Developer", "Java").isEmpty());
     }
+
+    @Test
+    void declaredAdditionsAreAllowedInTheText() {
+        var bad = guard.violations("Works in a team on microservices architecture.", List.of(), "Java Developer", JOB,
+                List.of("microservices architecture", "teamwork"));
+        assertTrue(bad.isEmpty(), bad.toString());
+    }
+
+    @Test
+    void anUndeclaredTechnologyIsStillRejected() {
+        assertFalse(guard.violations("Experience with Kafka.", List.of(), "Java Developer", JOB, List.of("microservices")).isEmpty());
+    }
+
+    @Test
+    void seniorityAndExaggerationWordsAreNeverAllowedEvenIfDeclared() {
+        assertFalse(guard.violations("Senior engineer.", List.of(), "Java Developer", JOB, List.of("senior")).isEmpty());
+        assertTrue(guard.isHardBlocked("senior"));
+        assertTrue(guard.isHardBlocked("Java 21"));
+        assertFalse(guard.isHardBlocked("teamwork"));
+    }
 }

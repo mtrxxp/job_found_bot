@@ -15,31 +15,41 @@ public class CvTailor {
 
     private static final Logger log = LoggerFactory.getLogger(CvTailor.class);
     private static final int ATTEMPTS = 3;
+    private static final int MAX_ADDED = 6;
 
     private static final String SYSTEM = """
             You tailor a candidate's resume to a specific job posting. The posting may be in English or
             Polish; the resume is always written in English. Output JSON only.
-            HARD RULES:
-            - Use ONLY facts, technologies and numbers present in the candidate resume. Never add a
-              technology, tool, methodology, number, seniority claim or kind of experience that is not
-              in the resume, even if the posting asks for it.
-            - Do not claim experience with anything listed in MISSING.
-            - Do not write words like commercial, senior, expert, extensive, advanced. Do not copy
-              responsibilities, domains, industries or soft-skill claims (teamwork, collaboration,
-              migration, legacy, finance, etc.) from the posting: the summary describes ONLY what the
-              resume says. You may name the posting's role title and technologies the resume has.
+            The candidate reviews every CV personally before it is sent, so you may adjust the skills and the
+            summary to the posting. Rules:
+            - Experience bullets and every number (months, years, counts) come ONLY from the facts. Never
+              invent what the candidate did at an employer, a degree, a certificate, a job title or a number.
+            - Never claim seniority and never exaggerate: do not write senior, lead, expert, extensive, advanced,
+              commercial, scalable, robust, reliable or production-grade.
+            - SKILLS THE POSTING NAMES THAT ARE NOT IN THE FACTS (they are listed under MISSING): you may add a
+              few (at most 6) to "addedSkills" when they are soft skills (teamwork, communication), general
+              practices or methods (agile, code review, microservices architecture) or technologies closely
+              related to the candidate's stack that a developer with these skills plausibly knows. Only add
+              things the posting itself names. Do NOT add a core requirement that is far from the candidate's
+              stack (another programming language, another cloud platform, a specific product): leave it out, it
+              stays in MISSING and the candidate sees it as a gap.
+            - Items in addedSkills may appear in the summary and in keySkills. Mention nothing else that is not
+              in the facts.
             Fields:
-            summary: 3-4 sentences in English, resume style without the word "candidate" and without
-              pronouns. The first sentence starts with "Junior Java Backend Developer with 14 months of
-              hands-on experience across 2 backend roles" and then names the technologies from the resume
-              that the posting asks for FIRST. Do not repeat the posting's job title. Keep the numbers
-              from the resume. Do not add adjectives such as scalable, robust, reliable or production-grade.
-              It must differ in focus and wording from the original summary, not just copy it.
-            keySkills: up to 8 skills from the resume's skills list that matter most for this posting, most important first.
+            summary: write a NEW summary of 3-4 sentences in English, resume style, without the word
+              "candidate" and without pronouns. Sentence 1: the role and the experience facts (keep every
+              number exactly as in the facts). Sentence 2: the technologies the posting asks for that the
+              candidate has (or that you added), named explicitly, the most important for this posting first.
+              Sentences 3-4: one or two concrete things the candidate did (from the experience) that matter for
+              this posting. Never copy a sentence from the facts: rephrase and reorder. Do not repeat the
+              posting's job title.
+            keySkills: up to 8 skills from the facts' skills list or from addedSkills that matter most for this
+              posting, most important first.
+            addedSkills: the skills you added (see the rules), possibly an empty list.
             experience: for EACH experience entry, in the same order as in the resume, an object
               {"bullets": [...]} with ALL of that entry's bullets: put the ones most relevant to the
               posting first and reword them to emphasize technologies the posting names, but only
-              technologies already in that bullet or the resume. Keep every fact. Same number of bullets.
+              technologies already in that bullet or the facts. Keep every fact. Same number of bullets.
             """;
 
     private final ChatClient client;
@@ -56,7 +66,7 @@ public class CvTailor {
     public CvTailoring tailor(String title, String company, String description, List<String> missing) {
         for (int i = 1; i <= ATTEMPTS; i++) {
             try {
-                CvTailoring t = call(title, company, description, missing);
+                CvTailoring t = call(title, company, description, missing, i);
                 CvTailoring checked = validate(t, missing, title, description);
                 if (checked != null) {
                     return checked;
@@ -69,14 +79,19 @@ public class CvTailor {
         return null;
     }
 
-    private CvTailoring call(String title, String company, String description, List<String> missing) {
+    private CvTailoring call(String title, String company, String description, List<String> missing, int attempt) {
         String full = description == null ? "" : description;
         String text = full.length() > 5000 ? full.substring(0, 5000) : full;
+        // after a rejection the model gets a hint and a higher temperature, otherwise it tends to repeat itself
+        String hint = attempt == 1 ? "" : "NOTE: your previous answer was rejected. Write the summary from scratch: lead with the "
+                + "technologies the posting asks for, do not reuse any sentence from the facts, and mention nothing outside the facts.";
+        double temperature = attempt == 1 ? 0.3 : 0.7;
         return client.prompt()
                 // thinking off (see JobReviewer); numPredict caps the answer length
-                .options(OllamaChatOptions.builder().format("json").temperature(0.3).numPredict(1500).disableThinking().build())
+                .options(OllamaChatOptions.builder().format("json").temperature(temperature).numPredict(1500)
+                        .disableThinking().build())
                 .user(u -> u.text("""
-                        CANDIDATE RESUME:
+                        CANDIDATE FACTS:
                         {resume}
 
                         JOB POSTING:
@@ -84,20 +99,21 @@ public class CvTailor {
                         Company: {company}
                         {description}
 
-                        MISSING (candidate does NOT have these): {missing}
+                        MISSING (the posting names these, the candidate's resume does NOT have them): {missing}
+                        {hint}
                         """)
                         .param("resume", resumeForPrompt())
                         .param("title", title)
                         .param("company", company == null ? "" : company)
                         .param("description", text)
-                        .param("missing", missing == null || missing.isEmpty() ? "none" : String.join(", ", missing)))
+                        .param("missing", missing == null || missing.isEmpty() ? "none" : String.join(", ", missing))
+                        .param("hint", hint))
                 .call()
                 .entity(CvTailoring.class);
     }
 
     private String resumeForPrompt() {
-        StringBuilder sb = new StringBuilder(master.asProfileText());
-        return sb.toString();
+        return master.asFactsText();
     }
 
     /** Returns the cleaned result, or null if the summary failed the checks. */
@@ -113,7 +129,9 @@ public class CvTailor {
             log.info("Summary is almost identical to the master, asking again");
             return null;
         }
-        List<String> bad = guard.violations(summary, missing, title, jobText);
+        List<String> added = cleanAdded(t.addedSkills(), title, jobText);
+        // a skill the model added is no longer "missing"; the skills it left out stay forbidden in the text
+        List<String> bad = guard.violations(summary, remainingMissing(missing, added), title, jobText, added);
         if (!bad.isEmpty()) {
             log.info("Not allowed in the summary: {}", bad);
             return null;
@@ -121,16 +139,80 @@ public class CvTailor {
         List<String> keySkills = new ArrayList<>();
         if (t.keySkills() != null) {
             for (String s : t.keySkills()) {
+                String wanted = s == null ? "" : s.strip();
                 master.skills().stream().flatMap(g -> g.items().stream())
-                        .filter(item -> item.equalsIgnoreCase(s == null ? "" : s.strip()))
-                        .findFirst().ifPresent(item -> {
+                        .filter(item -> item.equalsIgnoreCase(wanted))
+                        .findFirst()
+                        .or(() -> added.stream().filter(item -> item.equalsIgnoreCase(wanted)).findFirst())
+                        .ifPresent(item -> {
                             if (!keySkills.contains(item)) {
                                 keySkills.add(item);
                             }
                         });
             }
         }
-        return new CvTailoring(summary, keySkills, validBullets(t.experience(), missing, title, jobText));
+        // experience bullets describe work at named employers: strict check, nothing added there
+        return new CvTailoring(summary, keySkills, added, validBullets(t.experience(), missing, title, jobText));
+    }
+
+    /**
+     * Keeps only additions that make sense: short, not already in the resume, no digits or seniority words, and named in
+     * the posting itself (the bot may add what the posting asks for, not arbitrary skills).
+     */
+    private List<String> cleanAdded(List<String> proposed, String title, String jobText) {
+        List<String> result = new ArrayList<>();
+        if (proposed == null) {
+            return result;
+        }
+        String posting = ((title == null ? "" : title) + " " + (jobText == null ? "" : jobText)).toLowerCase();
+        for (String raw : proposed) {
+            String s = raw == null ? "" : raw.strip();
+            if (s.length() < 2 || s.length() > 40 || result.size() >= MAX_ADDED
+                    || result.stream().anyMatch(s::equalsIgnoreCase)) {
+                continue;
+            }
+            boolean inMaster = master.skills().stream().flatMap(g -> g.items().stream()).anyMatch(s::equalsIgnoreCase)
+                    || guard.inMaster(s);
+            if (inMaster) {
+                continue; // already in the resume: not an addition
+            }
+            if (guard.isHardBlocked(s)) {
+                log.info("Added skill rejected (digits or seniority wording): {}", s);
+                continue;
+            }
+            if (!namedInPosting(posting, s)) {
+                log.info("Added skill is not named in the posting, dropped: {}", s);
+                continue;
+            }
+            result.add(s);
+        }
+        return result;
+    }
+
+    /** True if some word of the skill (4+ letters) occurs in the posting text. */
+    private static boolean namedInPosting(String posting, String skill) {
+        for (String word : skill.toLowerCase().split("[^\\p{L}\\p{N}+#.]+")) {
+            if (word.length() >= 4 && posting.contains(word.substring(0, Math.min(6, word.length())))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The skills the posting names that are still not on the CV: the review's "missing" minus the added skills. */
+    public static List<String> remainingMissing(List<String> missing, List<String> added) {
+        if (missing == null) {
+            return List.of();
+        }
+        List<String> addedLow = added == null ? List.of() : added.stream().map(a -> a.toLowerCase().strip()).toList();
+        return missing.stream()
+                .filter(m -> m != null && !m.isBlank())
+                .filter(m -> {
+                    String low = m.toLowerCase().strip();
+                    return addedLow.stream().noneMatch(a -> a.equals(low)
+                            || (a.length() >= 4 && low.contains(a)) || (low.length() >= 4 && a.contains(low)));
+                })
+                .toList();
     }
 
     /** Experience bullets are accepted only if the count matches the master and none contains invented facts. */
