@@ -1,0 +1,102 @@
+spring:
+  config:
+    import: optional:file:./data/master-resume.yml
+  application:
+    name: job-bot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/jobbot}
+    username: ${DB_USER:jobbot}
+    password: ${DB_PASSWORD:jobbot}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  ai:
+    ollama:
+      base-url: ${OLLAMA_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:qwen3:8b}
+          temperature: 0.2
+
+# Tokens only via environment variables / .env (outside Git)
+telegram:
+  token: ${TELEGRAM_TOKEN:}
+  chat-id: ${TELEGRAM_CHAT_ID:}
+
+jobs:
+  # Schedule: once a day at 18:00 Warsaw time. Spring cron format: second minute hour day month weekday.
+  # On startup the bot does not poll anything and waits for the next 18:00. If the machine is off at that time, the run is skipped.
+  cron: "0 0 18 * * *"
+  zone: Europe/Warsaw
+  # true: one run right after startup (to check a server: JOBS_RUN_ON_START=true in .env). Usually false.
+  run-on-start: ${JOBS_RUN_ON_START:false}
+  # Send to Telegram when the score is >= the threshold (try 6-7)
+  min-score: 6
+  # Ollama answer timeout, minutes
+  llm-timeout-minutes: ${LLM_TIMEOUT_MINUTES:10}
+  # NoFluffJobs RSS (verified). Text and level are taken from the vacancy page
+  rss-sources:
+    - name: nofluffjobs
+      url: https://nofluffjobs.com/rss
+  # JustJoin.it without a browser (JSON-LD in the page). Level and city come from the filters in the URL.
+  # max-pages: 50 vacancies per page
+  justjoin:
+    - url: https://justjoin.it/job-offers/warszawa/java?experience-level=junior
+      level: Junior
+      location: Warszawa
+      max-pages: 2
+    - url: https://justjoin.it/job-offers/remote/java?experience-level=junior
+      level: Junior
+      location: Remote
+      max-pages: 2
+  # Pracuj.pl is not fetched directly (the site's terms restrict copying its listings): only through e-mail alerts, see the email block below.
+  # Jooble through the official API. The key comes only from .env (JOOBLE_API_KEY). An aggregator: a short snippet, no level.
+  # Checked: with this key the index is mostly American. Poland returns 3-10 vacancies (almost all senior),
+  # Ukraine about 1, and "remote" without a country returns thousands of US vacancies, so such a query is not enabled.
+  jooble:
+    api-key: ${JOOBLE_API_KEY:}
+    queries:
+      - keywords: java junior
+        location: Warszawa, Poland
+        pages: 1
+      - keywords: junior java developer
+        location: Poland
+        pages: 1
+      - keywords: młodszy programista java
+        location: Poland
+        pages: 1
+  # The way to use Pracuj.pl, robota.ua and LinkedIn: job-alert e-mails over IMAP (read-only). How to enable:
+  #  1) create an e-mail alert on pracuj.pl (Java, Warszawa/zdalnie, junior);
+  #  2) enable IMAP in Gmail and create an app password (not your main password);
+  #  3) put IMAP_USER and IMAP_PASSWORD into .env. Without them the source is off.
+  email:
+    host: ${IMAP_HOST:imap.gmail.com}
+    port: 993
+    username: ${IMAP_USER:}
+    password: ${IMAP_PASSWORD:}
+    # Folder (a label in Gmail). Best a dedicated label with only the job e-mails, see IMAP_FOLDER in .env
+    folder: ${IMAP_FOLDER:INBOX}
+    max-age-days: 3
+    alerts:
+      - name: pracuj
+        from: rekomendacje@wysylka.pracuj.pl
+        link-pattern: 'https?://(?:www\.|it\.)?pracuj\.pl/praca/[^\s"''<>?#&]+'
+      # robota.ua is NOT fetched directly: robots.txt and the pages are behind a Cloudflare check (bypassing it is not acceptable).
+      # The link pattern below is a guess (https://robota.ua/company123/vacancy456); check it against a real e-mail.
+      - name: robota
+        from: robota.ua
+        link-pattern: 'https?://(?:www\.)?robota\.ua/[^\s"''<>?#&]*vacancy\d+'
+      # LinkedIn is NOT fetched directly (its terms forbid automated collection), only your Job Alerts e-mails.
+      # The sender was confirmed by the user; the link pattern is a guess (https://www.linkedin.com/comm/jobs/view/1234567890); check it against a real e-mail.
+      - name: linkedin
+        from: jobalerts-noreply@linkedin.com
+        link-pattern: 'https?://(?:[a-z]{2,3}\.)?linkedin\.com/(?:comm/)?jobs/view/\d+'
+  # The filter is bilingual (EN + PL). Diacritics do not matter: młodszy = mlodszy. Words are matched whole.
+  filter:
+    required-tech: [java]
+    required-level: [junior, trainee, intern, internship, entry, "entry level", mlodszy, mlodsza, stazysta, stazystka, staz, praktykant, praktyki, "bez doswiadczenia", absolwent, "dla absolwentow"]
+    # ...or such a title (also plain "Java Developer"; the exact level is checked on the vacancy page)
+    accepted-titles: ["java developer", "java backend developer", "java software engineer", "programista java", "programista backend java", "developer java", "inzynier oprogramowania java"]
+    excluded-level: [senior, lead, principal, staff, architect, manager, mid, middle, regular, starszy, ekspert, architekt, kierownik, lider, "team leader", "tech lead", "head of"]
+    locations: [warsaw, warszawa, warszawie, remote, zdalnie, zdalna, "praca zdalna", "home office"]

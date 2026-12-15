@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jobbot
+      POSTGRES_USER: jobbot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-jobbot}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - db
+    env_file: .env
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/jobbot
+      DB_USER: jobbot
+      DB_PASSWORD: ${DB_PASSWORD:-jobbot}
+      OLLAMA_URL: http://host.docker.internal:11434
+    volumes:
+      - ./data:/app/data:ro
+      - ./out:/app/out
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  pgdata:

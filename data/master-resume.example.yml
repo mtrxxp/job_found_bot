@@ -1,0 +1,40 @@
+# Example master resume (a fictional person). Copy it to data/master-resume.yml and replace it with your own data:
+#   cp data/master-resume.example.yml data/master-resume.yml
+# data/master-resume.yml is not committed to Git (see .gitignore).
+# For each vacancy the bot changes only the summary, the key skills, the skill order and the order/emphasis of experience bullets.
+# All facts, technologies and numbers come only from this file, so write only what is true.
+resume:
+  name: Jane Doe
+  title: Junior Java Backend Developer
+  contact: "Warsaw, Poland | jane.doe@example.com | +48 000 000 000 | github.com/janedoe"
+  summary: >-
+    Junior Java Backend Developer with 1 year of hands-on experience in 1 backend role. Builds REST APIs with
+    Java, Spring Boot, Spring Data JPA and PostgreSQL, secures them with Spring Security and JWT, and ships
+    containerized services with Docker. Applies SOLID principles and clean code practices.
+  skills:
+    - name: Languages
+      items: [Java, SQL]
+    - name: Backend
+      items: [Spring Boot, Spring Security, Spring Data JPA, REST API, JWT, Hibernate]
+    - name: Databases
+      items: [PostgreSQL, Database Design]
+    - name: Cloud and DevOps
+      items: [Docker, AWS]
+    - name: Testing
+      items: [JUnit 5, Mockito]
+    - name: Tools
+      items: [Git, GitHub, Maven]
+  experience:
+    - role: Java Backend Developer
+      company: Example Corp
+      period: Jan 2025 - Dec 2025
+      bullets:
+        - Built REST APIs for an order-management service using Java, Spring Boot and PostgreSQL.
+        - Implemented authentication and authorization with Spring Security and JWT.
+        - Containerized the service with Docker and deployed it to AWS.
+  education:
+    - degree: Bachelor of Computer Engineering
+      school: Example University
+      period: 2023 - Present
+  languages: English, Polish
+  consent: "I hereby consent to the processing of my personal data for the purposes of the recruitment process (GDPR)."

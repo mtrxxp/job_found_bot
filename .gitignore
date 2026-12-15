@@ -1,0 +1,21 @@
+# build output and IDE
+target/
+.idea/
+*.iml
+.DS_Store
+
+# secrets and personal data: never commit
+.env
+.env.*
+!.env.example
+data/*
+!data/master-resume.example.yml
+
+# personal deployment notes (kept locally, in Russian)
+DEPLOY.md
+
+# run output and temporary files
+out/
+*.log
+*.tgz
+*.sql

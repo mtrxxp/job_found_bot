@@ -1,0 +1,10 @@
+# Kept out of the image: secrets, data, build output, junk
+.env
+.env.*
+data/
+out/
+target/
+.git/
+.idea/
+*.log
+*.html

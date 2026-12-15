@@ -1,0 +1,71 @@
+# Server deployment: bot + PostgreSQL + Ollama with a model. Start with:
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Nothing is published to the network (no ports section): the bot only makes outgoing requests.
+# Settings come from the .env next to this file (see the Deployment section of the README).
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jobbot
+      POSTGRES_USER: jobbot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobbot -d jobbot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 15m        # keep the model in memory between the review and the CV tailoring of one vacancy
+      OLLAMA_NUM_PARALLEL: "1"      # one request at a time: faster and lighter on a CPU
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama:/root/.ollama        # model weights live here and are downloaded once
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One-off task: downloads the model on first start (about 5 GB), then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3:8b}"]
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama-pull:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/jobbot
+      DB_USER: jobbot
+      DB_PASSWORD: ${DB_PASSWORD}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      LLM_TIMEOUT_MINUTES: ${LLM_TIMEOUT_MINUTES:-15}   # on a CPU a model answer takes minutes; answer length is capped in code
+      JAVA_TOOL_OPTIONS: -Xmx768m
+    volumes:
+      - ./data:/app/data:ro          # your master resume (personal data, not stored in Git)
+      - ./out:/app/out
+
+volumes:
+  pgdata:
+  ollama:
