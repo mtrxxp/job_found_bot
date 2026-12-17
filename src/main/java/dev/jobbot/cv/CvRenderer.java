@@ -14,9 +14,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * Builds the CV from the master resume. For each vacancy the summary, the key-skills line,
- * the skill order and the order/emphasis of experience bullets change. The facts come only from the master:
- * model edits pass {@link TailoringGuard}, otherwise a deterministic reorder is used.
+ * Builds the CV. Name, contacts, employers, dates and education come from the master resume. Summary, added skills and
+ * experience bullets come from the model ({@link CvTailor}); without a model answer the master text is reordered.
  */
 @Component
 public class CvRenderer {
@@ -29,7 +28,7 @@ public class CvRenderer {
         this.master = master;
     }
 
-    /** @param tailoring checked model edits, or null */
+    /** @param tailoring model edits, or null */
     public byte[] render(CvTailoring tailoring, String jobText) {
         String text = jobText == null ? "" : jobText;
         String summary = tailoring == null || tailoring.summary() == null ? master.summary() : tailoring.summary();
@@ -40,7 +39,7 @@ public class CvRenderer {
             if (tailoring != null && tailoring.addedSkills() != null && !tailoring.addedSkills().isEmpty()) {
                 groups.add(new SkillGroup("Additional skills", tailoring.addedSkills()));
             }
-            builder.withHtmlContent(html(summary, key, groups, experience(tailoring, text)), null);
+            builder.withHtmlContent(html(summary, groups, experience(tailoring, text)), null);
             builder.toStream(out);
             builder.run();
             return out.toByteArray();
@@ -84,7 +83,7 @@ public class CvRenderer {
         return mentions(skill, jobText) + (idx < 0 ? 0 : 100 - idx);
     }
 
-    /** Experience bullets: the checked model version, or a reorder by relevance to the vacancy. */
+    /** Experience bullets: the model version, or a reorder by relevance to the vacancy. */
     List<List<String>> experience(CvTailoring tailoring, String jobText) {
         List<List<String>> result = new ArrayList<>();
         for (int i = 0; i < master.experience().size(); i++) {
@@ -118,7 +117,7 @@ public class CvRenderer {
         return n;
     }
 
-    private String html(String summary, List<String> key, List<SkillGroup> skills, List<List<String>> bullets) {
+    private String html(String summary, List<SkillGroup> skills, List<List<String>> bullets) {
         StringBuilder sb = new StringBuilder("""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
@@ -141,9 +140,6 @@ public class CvRenderer {
         sb.append("<div class=\"contact\">").append(esc(master.contact())).append("</div>");
         sb.append("<h2>Professional Summary</h2><p>").append(esc(summary)).append("</p>");
         sb.append("<h2>Technical Skills</h2>");
-        if (!key.isEmpty()) {
-            sb.append("<p><b>Key skills for this role:</b> ").append(esc(String.join(", ", key))).append("</p>");
-        }
         skills.forEach(g -> sb.append("<p><b>").append(esc(g.name())).append(":</b> ")
                 .append(esc(String.join(", ", g.items()))).append("</p>"));
         sb.append("<h2>Work Experience</h2>");

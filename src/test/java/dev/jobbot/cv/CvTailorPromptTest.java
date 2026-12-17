@@ -2,8 +2,8 @@ package dev.jobbot.cv;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,8 +25,8 @@ import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 
 /**
- * Runs {@link CvTailor} against a fake Ollama. Real runs showed that the model copied the summary it was shown as a ready
- * paragraph, so every tailoring was rejected as "almost identical". The prompt now carries facts, not the paragraph.
+ * Runs {@link CvTailor} against a fake Ollama. The prompt carries facts, not the ready summary paragraph (the model copied
+ * it), and the model's text is used as written.
  */
 class CvTailorPromptTest {
 
@@ -62,7 +62,7 @@ class CvTailorPromptTest {
         OllamaApi api = OllamaApi.builder().baseUrl("http://127.0.0.1:" + fake.server().getAddress().getPort()).build();
         OllamaChatModel model = OllamaChatModel.builder().ollamaApi(api)
                 .defaultOptions(OllamaChatOptions.builder().model("qwen3:8b").build()).build();
-        return new CvTailor(ChatClient.builder(model), master, new TailoringGuard(master));
+        return new CvTailor(ChatClient.builder(model), master);
     }
 
     private static String userMessage(JsonNode request) {
@@ -102,59 +102,61 @@ class CvTailorPromptTest {
     }
 
     @Test
-    void copyOfTheMasterIsRejectedAndRetriedWithAHint() throws Exception {
-        String json = JSON.writeValueAsString(Map.of("summary", SUMMARY, "keySkills", new ArrayList<String>(), "experience", new ArrayList<String>()));
+    void repeatedSummaryIsRetriedWithAHintAndStillUsedAtTheEnd() throws Exception {
+        String json = JSON.writeValueAsString(Map.of("summary", SUMMARY, "experience", new ArrayList<String>()));
         Fake fake = fakeOllama(json);
         try {
-            CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot and Docker", List.of());
+            CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot", List.of());
 
-            assertNull(result, "a copy of the master must not count as tailoring");
+            assertNotNull(result, "a repetitive summary is better than none");
             assertEquals(3, fake.requests().size());
-            assertFalse(userMessage(fake.requests().get(0)).contains("previous answer was rejected"));
-            assertTrue(userMessage(fake.requests().get(1)).contains("previous answer was rejected"), "the retry carries a hint");
-            assertEquals(0.7, fake.requests().get(1).path("options").path("temperature").asDouble(), 0.001);
-        } finally {
-            fake.server().stop(0);
-        }
-    }
-
-    private static final String NEW_SUMMARY = "Junior Java Backend Developer with 14 months of experience in 2 backend roles. "
-            + "Works with Spring Boot, Docker and PostgreSQL, and brings teamwork and microservices architecture knowledge. "
-            + "Built APIs and deployed containerized services to AWS.";
-
-    @Test
-    void addedSkillsNamedInThePostingAreKeptAndTheRestIsDropped() throws Exception {
-        String json = JSON.writeValueAsString(Map.of(
-                "summary", NEW_SUMMARY,
-                "keySkills", List.of("Spring Boot", "Teamwork", "Rust"),
-                "addedSkills", List.of("Microservices architecture", "Teamwork", "Rust", "Senior engineer", "Java 21", "Docker"),
-                "experience", new ArrayList<String>()));
-        Fake fake = fakeOllama(json);
-        try {
-            CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme",
-                    "We use microservices. Teamwork matters.", List.of("Microservices", "Teamwork"));
-
-            assertNotNull(result);
-            assertEquals(List.of("Microservices architecture", "Teamwork"), result.addedSkills(),
-                    "Rust is not in the posting, 'Senior engineer' and 'Java 21' are hard-blocked, Docker is already in the resume");
-            assertEquals(List.of("Spring Boot", "Teamwork"), result.keySkills());
+            assertFalse(userMessage(fake.requests().get(0)).contains("too close to an earlier one"));
+            assertTrue(userMessage(fake.requests().get(1)).contains("too close to an earlier one"));
         } finally {
             fake.server().stop(0);
         }
     }
 
     @Test
-    void aSkillOutsideTheDeclaredAdditionsIsStillRejectedInTheSummary() throws Exception {
-        String json = JSON.writeValueAsString(Map.of(
-                "summary", "Junior Java Backend Developer with 14 months of experience in 2 backend roles. Works with Spring Boot, "
-                        + "Docker and Kafka, and PostgreSQL for persistence. Built APIs and deployed containerized services to AWS.",
-                "keySkills", new ArrayList<String>(), "addedSkills", new ArrayList<String>(), "experience", new ArrayList<String>()));
+    void modelTextIsUsedAsWritten() throws Exception {
+        String summary = "Shipped a Kafka pipeline for 10 million events as a senior engineer.";
+        String json = JSON.writeValueAsString(Map.of("summary", summary,
+                "keySkills", List.of("Kafka"),
+                "addedSkills", List.of("Kafka", "kafka", "Docker", "Kubernetes", " "),
+                "experience", List.of(Map.of("bullets", List.of("Ran Kafka.", "Ran Kubernetes.")))));
         Fake fake = fakeOllama(json);
         try {
-            assertNull(tailorFor(fake).tailor("Junior Java Developer", "Acme", "We use Spring Boot.", List.of()));
+            CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot", List.of("Kafka"));
+
+            assertEquals(summary, result.summary());
+            assertEquals(List.of("Kafka", "Kubernetes"), result.addedSkills(), "duplicates and resume skills are not additions");
+            assertEquals(List.of("Ran Kafka.", "Ran Kubernetes."), result.experience().get(0).bullets());
         } finally {
             fake.server().stop(0);
         }
+    }
+
+    @Test
+    void nextVacancyGetsAnotherOpeningAndSeesEarlierSummaries() throws Exception {
+        String summary = "Built a licensing backend in Spring Boot and put it on AWS. Likes payment flows.";
+        Fake fake = fakeOllama(JSON.writeValueAsString(Map.of("summary", summary)));
+        try {
+            CvTailor tailor = tailorFor(fake);
+            tailor.tailor("Junior Java Developer", "Acme", "Spring Boot", List.of());
+            tailor.tailor("Java Developer", "Other", "Docker", List.of());
+
+            String first = userMessage(fake.requests().get(0));
+            String second = userMessage(fake.requests().get(1));
+            assertFalse(first.contains(summary));
+            assertTrue(second.contains(summary), "earlier summaries are shown so they are not repeated");
+            assertNotEquals(opening(first), opening(second));
+        } finally {
+            fake.server().stop(0);
+        }
+    }
+
+    private static String opening(String message) {
+        return message.lines().filter(l -> l.startsWith("OPENING:")).findFirst().orElseThrow();
     }
 
     @Test

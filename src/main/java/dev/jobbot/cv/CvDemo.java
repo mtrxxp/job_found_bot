@@ -68,7 +68,7 @@ public class CvDemo implements ApplicationRunner {
                     .append(")\nScore: ").append(review.score()).append(" | missing: ").append(review.missing())
                     .append("\n\n");
             if (t == null) {
-                md.append("**Tailoring was rejected by the guard: CV built from the master with reordered skills.**\n\n");
+                md.append("**No usable model answer: CV built from the master with reordered skills.**\n\n");
             } else {
                 md.append("**Summary:** ").append(t.summary()).append("\n\n**Key skills:** ").append(t.keySkills())
                         .append("\n\n**Added skills (verify!):** ").append(t.addedSkills())

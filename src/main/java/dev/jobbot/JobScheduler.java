@@ -147,7 +147,7 @@ public class JobScheduler {
             sb.append("\nДобавлено ботом в резюме (проверьте, что это правда): ").append(String.join(", ", added));
         }
         sb.append("\n\nCV summary:\n").append(job.getCvSummary() == null
-                ? "(адаптация не прошла проверку, CV собрано из мастера)" : job.getCvSummary());
+                ? "(модель не ответила, CV собрано из мастера)" : job.getCvSummary());
         sb.append("\n\n").append(job.getUrl());
         return sb.toString();
     }

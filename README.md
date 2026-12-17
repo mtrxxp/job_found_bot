@@ -11,8 +11,8 @@ Built with Java 21, Spring Boot 3.5, Spring AI, PostgreSQL, Docker and Ollama.
 sources ──► first filter ──► dedupe ──► page details ──► second filter ──► LLM score ──► tailored CV ──► Telegram
  NoFluffJobs   Java +         URL and     full text,       real level       1-10, reason,   summary, key     message
  JustJoin      junior or      company +   level, city      from the page    missing skills  skills, order    + PDF
- Jooble        Java Developer title                                                          (checked by
- e-mail alerts + Warsaw/remote                                                               a guard)
+ Jooble        Java Developer title
+ e-mail alerts + Warsaw/remote
 ```
 
 ## Features
@@ -29,12 +29,9 @@ sources ──► first filter ──► dedupe ──► page details ──►
 - **LLM review.** The local model returns a score from 1 to 10, a short reason (in Russian, because that is the language
   I read) and the technologies the posting asks for that my resume lacks. Only vacancies at or above `jobs.min-score`
   go to Telegram.
-- **CV tailoring with flagged additions.** The model rewrites the summary, picks key skills and reorders or rewords
-  experience bullets for the posting. It may also add a few skills the posting names (soft skills, general practices,
-  closely related technologies); every addition is listed in the Telegram message so I can check that it is true.
-  Core requirements far from my stack stay in "missing". A code-level guard rejects invented numbers, seniority claims
-  and anything that is not declared (see below). If all attempts are rejected, the CV is built from the master with a
-  deterministic reorder.
+- **Free-form CV tailoring.** The local model writes a new summary and experience bullets for each posting and may add
+  skills. Each vacancy gets a different opening, and earlier summaries are shown to the model so it does not repeat
+  them. Skills it added are listed in the Telegram message. **Nothing it writes is verified** (see below).
 - **Telegram delivery.** One message (title, score, reason, missing skills, tailored summary, link) plus the PDF.
 - **Scheduling.** A cron job runs once a day (18:00 Europe/Warsaw by default).
 - **Containerized.** `docker-compose.prod.yml` starts the bot, PostgreSQL and Ollama (it downloads the model on first
@@ -58,35 +55,16 @@ src/main/java/dev/jobbot/
 ├── filter/JobFilter         bilingual rules, configured in application.yml
 ├── storage/                 JobEntity, JobRepository, DedupeKey (company + title)
 ├── llm/                     JobReviewer (score), Review, ModelComparison (compare models on real postings)
-├── cv/                      MasterResume, CvTailor, TailoringGuard, CvRenderer (PDF), CvDemo
+├── cv/                      MasterResume, CvTailor, CvRenderer (PDF), CvDemo
 └── notify/TelegramNotifier  sendMessage + sendDocument
 ```
 
-## How the CV guard works
+## The CV is not fact-checked
 
-A small model that is asked to "tailor" a resume will happily invent things: in my first tests Qwen added
-"microservice architecture" and "commercial experience" that were nowhere in my resume. I also want the CV to mention
-what a posting asks for when I really know it but did not write it down. So the guard has two layers, and I read every CV
-before sending it.
-
-**Always strict** (checked by `TailoringGuard`):
-
-1. numbers (months, years, counts) that are not in the master resume, so experience cannot grow;
-2. seniority and exaggeration words (`senior`, `expert`, `commercial`, `scalable`, `production-grade`, ...: the `!`
-   entries of `tech-lexicon.txt`);
-3. experience bullets: they describe work at named employers, so they may only be reordered or reworded, never extended;
-4. a summary that is almost identical to the master (the model just copied it).
-
-**Flexible, but flagged**: the model may add up to 6 skills to `addedSkills` when the posting itself names them and
-they are soft skills, general practices (agile, microservices architecture) or technologies closely related to my stack.
-Each addition is checked (named in the posting, not already in the resume, no digits or seniority words) and may then
-appear in the summary and in a separate "Additional skills" group of the PDF. Anything else from the technology
-lexicon, and any other word copied from the posting, is still rejected. The Telegram message lists the added skills
-("check that this is true") and, separately, the posting's requirements that stayed missing.
-
-Rejected answers are retried (up to 3 times, with a hint and a higher temperature); after that the CV falls back to the
-master resume with the skills and bullets reordered by relevance. The guard is word-based and not a proof of
-truthfulness, which is why every CV is reviewed by a human.
+The model writes the summary, the experience bullets and the added skills freely. It can invent skills, tasks or
+numbers, so **read the whole PDF before sending it** and delete what is not true. Name, contacts, employers, dates and
+education are taken from the master resume and cannot be changed by the model. If the model gives no usable answer, the
+CV is built from the master with the skills and bullets reordered by relevance.
 
 ## Quick start (local)
 
@@ -142,8 +120,8 @@ Notable `jobs.*` settings: `cron` and `zone` (schedule), `min-score` (Telegram t
 (list pages with level and city filters in the URL), `jooble.queries`, `email.alerts` (sender and link pattern per
 service) and the `filter` word lists for technology, level, accepted titles, excluded levels and locations.
 
-Your resume lives in `data/master-resume.yml` (ignored by Git). `data/master-resume.example.yml` shows the format. Only
-facts from this file can appear on a generated CV.
+Your resume lives in `data/master-resume.yml` (ignored by Git). `data/master-resume.example.yml` shows the format. The
+model starts from the facts in this file but may go beyond them.
 
 ## Tests
 
@@ -152,7 +130,7 @@ mvn verify                                   # unit tests: no database, no Ollam
 mvn test -Dlive=true -Dtest=LiveSourcesTest  # optional: real requests to the sources (no DB, no LLM)
 ```
 
-The unit tests cover the bilingual filter, deduplication keys, the CV guard, the PDF renderer, source parsers
+The unit tests cover the bilingual filter, deduplication keys, CV tailoring, the PDF renderer, source parsers
 (JustJoin JSON-LD, Jooble, alert e-mails) and the real `application.yml` (schedule, filter words, link patterns).
 GitHub Actions runs `mvn verify` on every push.
 
@@ -197,8 +175,7 @@ This is a personal tool, not a scraping service. Please read this before pointin
 
 ## Limitations
 
-- Qwen on a CPU is slow, and a small model can still write mediocre text. The guard prevents invented facts, not weak
-  wording.
+- Qwen on a CPU is slow, and a small model can still write mediocre text. Its text is not checked for truth.
 - The alert-mail link patterns for robota.ua and LinkedIn were written without a sample e-mail; check them with the
   `mailcheck` profile on your own mail.
 - Jooble's index with a free key is mostly non-Polish and returns few Warsaw junior roles.

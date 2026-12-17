@@ -1,95 +1,110 @@
 package dev.jobbot.cv;
 
 import dev.jobbot.cv.CvTailoring.ExperienceBullets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.stereotype.Component;
 
-/** Asks the model to tailor the summary, key skills and the order/emphasis of experience bullets to a vacancy. */
+/**
+ * Asks the model to write the CV for a vacancy: summary, skills and experience bullets. The model writes freely and nothing
+ * it says is checked against the master resume: the user reads every CV before sending it.
+ */
 @Component
 public class CvTailor {
 
     private static final Logger log = LoggerFactory.getLogger(CvTailor.class);
     private static final int ATTEMPTS = 3;
-    private static final int MAX_ADDED = 6;
+    private static final int REMEMBERED = 4;
+
+    /** One is picked per vacancy (in turn), so that two CVs in a row are not built the same way. */
+    static final List<String> ANGLES = List.of(
+            "Open with something concrete that was built (the sales backend or the data collection service), then the stack.",
+            "Open with what the candidate can take over for this employer in the first months, then back it with experience.",
+            "Open with the kind of backend problems the candidate likes solving (payments and licensing, security, data), "
+                    + "then show where it happened.",
+            "Open with the way the candidate works (from idea to a running service in the cloud), then the examples.",
+            "Open with the one requirement that matters most in the posting and show how the candidate already meets it.",
+            "Write it as a short story: what was needed, what the candidate did, what it means for this role.");
 
     private static final String SYSTEM = """
-            You tailor a candidate's resume to a specific job posting. The posting may be in English or
-            Polish; the resume is always written in English. Output JSON only.
-            The candidate reviews every CV personally before it is sent, so you may adjust the skills and the
-            summary to the posting. Rules:
-            - Experience bullets and every number (months, years, counts) come ONLY from the facts. Never
-              invent what the candidate did at an employer, a degree, a certificate, a job title or a number.
-            - Never claim seniority and never exaggerate: do not write senior, lead, expert, extensive, advanced,
-              commercial, scalable, robust, reliable or production-grade.
-            - SKILLS THE POSTING NAMES THAT ARE NOT IN THE FACTS (they are listed under MISSING): you may add a
-              few (at most 6) to "addedSkills" when they are soft skills (teamwork, communication), general
-              practices or methods (agile, code review, microservices architecture) or technologies closely
-              related to the candidate's stack that a developer with these skills plausibly knows. Only add
-              things the posting itself names. Do NOT add a core requirement that is far from the candidate's
-              stack (another programming language, another cloud platform, a specific product): leave it out, it
-              stays in MISSING and the candidate sees it as a gap.
-            - Items in addedSkills may appear in the summary and in keySkills. Mention nothing else that is not
-              in the facts.
+            You write a resume for one specific job posting. The posting may be in English or Polish; the resume is
+            always written in English. Output JSON only.
+            The candidate reads and edits every CV before sending it, so you have a free hand: choose what to
+            stress, describe the work vividly, and add any skills, strengths or details that make the candidate
+            fit this posting.
+            Write like a real person, not like an AI:
+            - plain, specific, confident English; vary sentence length; short sentences are welcome;
+            - no stock phrases such as "proficient in", "skilled in", "hands-on experience", "passionate",
+              "leveraging", "proven track record", "designed and implemented", "seeking to", "scalable",
+              "robust", "seamless", and no sentence endings like ", ensuring ...";
+            - never dump a long list of technologies into the summary (the skills section already has it): name
+              at most four, each inside a sentence that says what was done with it;
+            - do not repeat in the summary the sentences used in the experience bullets.
             Fields:
-            summary: write a NEW summary of 3-4 sentences in English, resume style, without the word
-              "candidate" and without pronouns. Sentence 1: the role and the experience facts (keep every
-              number exactly as in the facts). Sentence 2: the technologies the posting asks for that the
-              candidate has (or that you added), named explicitly, the most important for this posting first.
-              Sentences 3-4: one or two concrete things the candidate did (from the experience) that matter for
-              this posting. Never copy a sentence from the facts: rephrase and reorder. Do not repeat the
-              posting's job title.
-            keySkills: up to 8 skills from the facts' skills list or from addedSkills that matter most for this
-              posting, most important first.
-            addedSkills: the skills you added (see the rules), possibly an empty list.
+            summary: a NEW summary of 2-4 sentences, without the word "candidate" and without "I". Follow the
+              OPENING instruction. If you mention length of experience, use the numbers from the facts.
+            keySkills: the skills that matter most for this posting, most important first.
+            addedSkills: the skills you added that are not in the facts, possibly an empty list.
             experience: for EACH experience entry, in the same order as in the resume, an object
-              {"bullets": [...]} with ALL of that entry's bullets: put the ones most relevant to the
-              posting first and reword them to emphasize technologies the posting names, but only
-              technologies already in that bullet or the facts. Keep every fact. Same number of bullets.
+              {"bullets": [...]} with the same number of bullets. Rewrite every bullet from scratch for this posting:
+              do NOT keep the wording of the facts. Change the first verb and the word order, lead with what matters
+              to this employer (the problem solved, the result, a relevant detail or skill) and put the tools later.
+              Never start two bullets of the resume with the same verb.
             """;
 
     private final ChatClient client;
     private final MasterResume master;
-    private final TailoringGuard guard;
+    private final Deque<String> recent = new ArrayDeque<>();
+    private int nextAngle = ThreadLocalRandom.current().nextInt(ANGLES.size());
 
-    public CvTailor(ChatClient.Builder builder, MasterResume master, TailoringGuard guard) {
+    public CvTailor(ChatClient.Builder builder, MasterResume master) {
         this.client = builder.defaultSystem(SYSTEM).build();
         this.master = master;
-        this.guard = guard;
     }
 
-    /** @return checked edits, or null (then the CV is built from the master with a deterministic order) */
-    public CvTailoring tailor(String title, String company, String description, List<String> missing) {
+    /** @return the model's edits, or null if it gave no usable answer (then the CV is built from the master) */
+    public synchronized CvTailoring tailor(String title, String company, String description, List<String> missing) {
+        String angle = ANGLES.get(nextAngle++ % ANGLES.size());
+        CvTailoring repetitive = null;
         for (int i = 1; i <= ATTEMPTS; i++) {
             try {
-                CvTailoring t = call(title, company, description, missing, i);
-                CvTailoring checked = validate(t, missing, title, description);
-                if (checked != null) {
-                    return checked;
+                CvTailoring t = clean(call(title, company, description, missing, angle, i));
+                if (t == null) {
+                    log.warn("The model returned no summary (attempt {}/{}): {}", i, ATTEMPTS, title);
+                } else if (repeats(t.summary())) {
+                    log.info("Summary repeats an earlier one, asking again (attempt {}/{}): {}", i, ATTEMPTS, title);
+                    repetitive = t;
+                } else {
+                    return remember(t);
                 }
-                log.warn("CV tailoring rejected by the guard (attempt {}/{}): {}", i, ATTEMPTS, title);
             } catch (RuntimeException e) {
                 log.warn("Could not use the model's CV answer (attempt {}/{}): {} | {}", i, ATTEMPTS, title, shortMessage(e));
             }
         }
-        return null;
+        // a repetitive summary is still better than none
+        return repetitive == null ? null : remember(repetitive);
     }
 
-    private CvTailoring call(String title, String company, String description, List<String> missing, int attempt) {
+    private CvTailoring call(String title, String company, String description, List<String> missing, String angle,
+                             int attempt) {
         String full = description == null ? "" : description;
         String text = full.length() > 5000 ? full.substring(0, 5000) : full;
-        // after a rejection the model gets a hint and a higher temperature, otherwise it tends to repeat itself
-        String hint = attempt == 1 ? "" : "NOTE: your previous answer was rejected. Write the summary from scratch: lead with the "
-                + "technologies the posting asks for, do not reuse any sentence from the facts, and mention nothing outside the facts.";
-        double temperature = attempt == 1 ? 0.3 : 0.7;
+        String hint = attempt == 1 ? "" : "Your previous summary was too close to an earlier one. Use a completely different "
+                + "first sentence, structure and vocabulary.";
+        String earlier = recent.isEmpty() ? "none" : String.join("\n", recent);
         return client.prompt()
-                // thinking off (see JobReviewer); numPredict caps the answer length
-                .options(OllamaChatOptions.builder().format("json").temperature(temperature).numPredict(1500)
-                        .disableThinking().build())
+                // thinking off (see JobReviewer); numPredict caps the answer length; high temperature for variety
+                .options(OllamaChatOptions.builder().format("json").temperature(attempt == 1 ? 0.9 : 1.1).topP(0.95)
+                        .numPredict(1800).disableThinking().build())
                 .user(u -> u.text("""
                         CANDIDATE FACTS:
                         {resume}
@@ -99,104 +114,75 @@ public class CvTailor {
                         Company: {company}
                         {description}
 
-                        MISSING (the posting names these, the candidate's resume does NOT have them): {missing}
+                        The posting names these, the resume does not have them: {missing}
+
+                        OPENING: {angle}
+
+                        SUMMARIES ALREADY WRITTEN FOR OTHER JOBS (do not reuse their openings or phrasing):
+                        {earlier}
                         {hint}
                         """)
-                        .param("resume", resumeForPrompt())
+                        .param("resume", master.asFactsText())
                         .param("title", title)
                         .param("company", company == null ? "" : company)
                         .param("description", text)
                         .param("missing", missing == null || missing.isEmpty() ? "none" : String.join(", ", missing))
+                        .param("angle", angle)
+                        .param("earlier", earlier)
                         .param("hint", hint))
                 .call()
                 .entity(CvTailoring.class);
     }
 
-    private String resumeForPrompt() {
-        return master.asFactsText();
+    /** Only tidies the answer (blank entries, duplicates); the content is left as the model wrote it. */
+    private CvTailoring clean(CvTailoring t) {
+        if (t == null || t.summary() == null || t.summary().isBlank()) {
+            return null;
+        }
+        Set<String> inResume = new HashSet<>();
+        master.skills().forEach(g -> g.items().forEach(item -> inResume.add(item.toLowerCase())));
+        List<String> added = distinct(t.addedSkills()).stream().filter(s -> !inResume.contains(s.toLowerCase())).toList();
+        return new CvTailoring(t.summary().strip(), distinct(t.keySkills()), added, bullets(t.experience()));
     }
 
-    /** Returns the cleaned result, or null if the summary failed the checks. */
-    CvTailoring validate(CvTailoring t, List<String> missing, String title, String jobText) {
-        if (t == null || t.summary() == null) {
-            return null;
-        }
-        String summary = t.summary().strip();
-        if (summary.length() < 120 || summary.length() > 900) {
-            return null;
-        }
-        if (tooSimilar(summary, master.summary())) {
-            log.info("Summary is almost identical to the master, asking again");
-            return null;
-        }
-        List<String> added = cleanAdded(t.addedSkills(), title, jobText);
-        // a skill the model added is no longer "missing"; the skills it left out stay forbidden in the text
-        List<String> bad = guard.violations(summary, remainingMissing(missing, added), title, jobText, added);
-        if (!bad.isEmpty()) {
-            log.info("Not allowed in the summary: {}", bad);
-            return null;
-        }
-        List<String> keySkills = new ArrayList<>();
-        if (t.keySkills() != null) {
-            for (String s : t.keySkills()) {
-                String wanted = s == null ? "" : s.strip();
-                master.skills().stream().flatMap(g -> g.items().stream())
-                        .filter(item -> item.equalsIgnoreCase(wanted))
-                        .findFirst()
-                        .or(() -> added.stream().filter(item -> item.equalsIgnoreCase(wanted)).findFirst())
-                        .ifPresent(item -> {
-                            if (!keySkills.contains(item)) {
-                                keySkills.add(item);
-                            }
-                        });
-            }
-        }
-        // experience bullets describe work at named employers: strict check, nothing added there
-        return new CvTailoring(summary, keySkills, added, validBullets(t.experience(), missing, title, jobText));
-    }
-
-    /**
-     * Keeps only additions that make sense: short, not already in the resume, no digits or seniority words, and named in
-     * the posting itself (the bot may add what the posting asks for, not arbitrary skills).
-     */
-    private List<String> cleanAdded(List<String> proposed, String title, String jobText) {
+    private static List<String> distinct(List<String> values) {
         List<String> result = new ArrayList<>();
-        if (proposed == null) {
-            return result;
-        }
-        String posting = ((title == null ? "" : title) + " " + (jobText == null ? "" : jobText)).toLowerCase();
-        for (String raw : proposed) {
-            String s = raw == null ? "" : raw.strip();
-            if (s.length() < 2 || s.length() > 40 || result.size() >= MAX_ADDED
-                    || result.stream().anyMatch(s::equalsIgnoreCase)) {
-                continue;
+        if (values != null) {
+            for (String raw : values) {
+                String s = raw == null ? "" : raw.strip();
+                if (!s.isEmpty() && result.stream().noneMatch(s::equalsIgnoreCase)) {
+                    result.add(s);
+                }
             }
-            boolean inMaster = master.skills().stream().flatMap(g -> g.items().stream()).anyMatch(s::equalsIgnoreCase)
-                    || guard.inMaster(s);
-            if (inMaster) {
-                continue; // already in the resume: not an addition
-            }
-            if (guard.isHardBlocked(s)) {
-                log.info("Added skill rejected (digits or seniority wording): {}", s);
-                continue;
-            }
-            if (!namedInPosting(posting, s)) {
-                log.info("Added skill is not named in the posting, dropped: {}", s);
-                continue;
-            }
-            result.add(s);
         }
         return result;
     }
 
-    /** True if some word of the skill (4+ letters) occurs in the posting text. */
-    private static boolean namedInPosting(String posting, String skill) {
-        for (String word : skill.toLowerCase().split("[^\\p{L}\\p{N}+#.]+")) {
-            if (word.length() >= 4 && posting.contains(word.substring(0, Math.min(6, word.length())))) {
-                return true;
-            }
+    /** An entry is used only if it has as many non-blank bullets as the master, otherwise the master bullets stay. */
+    private List<ExperienceBullets> bullets(List<ExperienceBullets> proposed) {
+        if (proposed == null || proposed.size() != master.experience().size()) {
+            return List.of();
         }
-        return false;
+        List<ExperienceBullets> ok = new ArrayList<>();
+        for (int i = 0; i < proposed.size(); i++) {
+            List<String> b = proposed.get(i) == null ? null : proposed.get(i).bullets();
+            boolean usable = b != null && b.size() == master.experience().get(i).bullets().size()
+                    && b.stream().allMatch(x -> x != null && !x.isBlank());
+            ok.add(usable ? new ExperienceBullets(b.stream().map(String::strip).toList()) : null);
+        }
+        return ok;
+    }
+
+    private boolean repeats(String summary) {
+        return tooSimilar(summary, master.summary(), 0.6) || recent.stream().anyMatch(r -> tooSimilar(summary, r, 0.6));
+    }
+
+    private CvTailoring remember(CvTailoring t) {
+        recent.addLast(t.summary());
+        if (recent.size() > REMEMBERED) {
+            recent.removeFirst();
+        }
+        return t;
     }
 
     /** The skills the posting names that are still not on the CV: the review's "missing" minus the added skills. */
@@ -215,38 +201,21 @@ public class CvTailor {
                 .toList();
     }
 
-    /** Experience bullets are accepted only if the count matches the master and none contains invented facts. */
-    private List<ExperienceBullets> validBullets(List<ExperienceBullets> proposed, List<String> missing,
-                                                 String title, String jobText) {
-        if (proposed == null || proposed.size() != master.experience().size()) {
-            return List.of();
-        }
-        List<ExperienceBullets> ok = new ArrayList<>();
-        for (int i = 0; i < proposed.size(); i++) {
-            List<String> bullets = proposed.get(i) == null ? null : proposed.get(i).bullets();
-            boolean good = bullets != null && bullets.size() == master.experience().get(i).bullets().size()
-                    && bullets.stream().allMatch(b -> b != null && !b.isBlank()
-                    && guard.violations(b, missing, title, jobText).isEmpty());
-            ok.add(good ? new ExperienceBullets(bullets.stream().map(String::strip).toList()) : null);
-        }
-        return ok;
-    }
-
-    /** Share of common words (Jaccard) above 0.8: the model just copied the master. */
-    static boolean tooSimilar(String a, String b) {
-        java.util.Set<String> x = words(a);
-        java.util.Set<String> y = words(b);
+    /** True if the share of common words (Jaccard) is above the threshold. */
+    static boolean tooSimilar(String a, String b, double threshold) {
+        Set<String> x = words(a);
+        Set<String> y = words(b);
         if (x.isEmpty() || y.isEmpty()) {
             return false;
         }
-        java.util.Set<String> common = new java.util.HashSet<>(x);
+        Set<String> common = new HashSet<>(x);
         common.retainAll(y);
-        java.util.Set<String> all = new java.util.HashSet<>(x);
+        Set<String> all = new HashSet<>(x);
         all.addAll(y);
-        return (double) common.size() / all.size() > 0.8;
+        return (double) common.size() / all.size() > threshold;
     }
 
-    private static java.util.Set<String> words(String s) {
+    private static Set<String> words(String s) {
         return java.util.Arrays.stream(s.toLowerCase().split("[^\\p{L}\\p{N}+]+"))
                 .filter(w -> !w.isBlank()).collect(java.util.stream.Collectors.toSet());
     }

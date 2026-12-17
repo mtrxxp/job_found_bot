@@ -12,13 +12,13 @@ class CvTailorTest {
 
     @Test
     void copyOfMasterIsTooSimilar() {
-        assertTrue(CvTailor.tooSimilar(MASTER, MASTER));
+        assertTrue(CvTailor.tooSimilar(MASTER, MASTER, 0.6));
     }
 
     @Test
     void reorderedAndRephrasedSummaryIsAccepted() {
         assertFalse(CvTailor.tooSimilar(
                 "Junior Java Backend Developer, 14 months across 2 roles. Proficient in Docker, AWS, Spring Security and JWT; "
-                        + "also PostgreSQL, Spring Boot and Java.", MASTER));
+                        + "also PostgreSQL, Spring Boot and Java.", MASTER, 0.6));
     }
 }
