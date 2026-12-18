@@ -14,8 +14,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * Builds the CV. Name, contacts, employers, dates and education come from the master resume. Summary, added skills and
- * experience bullets come from the model ({@link CvTailor}); without a model answer the master text is reordered.
+ * Builds the CV. Name, contacts, employers, dates, education and the experience bullets come from the master resume (the
+ * bullets are only reordered by relevance). The summary and the added skills come from the model ({@link CvTailor});
+ * without a model answer the master summary is used.
  */
 @Component
 public class CvRenderer {
@@ -39,7 +40,7 @@ public class CvRenderer {
             if (tailoring != null && tailoring.addedSkills() != null && !tailoring.addedSkills().isEmpty()) {
                 groups.add(new SkillGroup("Additional skills", tailoring.addedSkills()));
             }
-            builder.withHtmlContent(html(summary, groups, experience(tailoring, text)), null);
+            builder.withHtmlContent(html(summary, groups, experience(text)), null);
             builder.toStream(out);
             builder.run();
             return out.toByteArray();
@@ -83,19 +84,9 @@ public class CvRenderer {
         return mentions(skill, jobText) + (idx < 0 ? 0 : 100 - idx);
     }
 
-    /** Experience bullets: the model version, or a reorder by relevance to the vacancy. */
-    List<List<String>> experience(CvTailoring tailoring, String jobText) {
-        List<List<String>> result = new ArrayList<>();
-        for (int i = 0; i < master.experience().size(); i++) {
-            Experience e = master.experience().get(i);
-            List<String> proposed = null;
-            if (tailoring != null && tailoring.experience() != null && i < tailoring.experience().size()
-                    && tailoring.experience().get(i) != null) {
-                proposed = tailoring.experience().get(i).bullets();
-            }
-            result.add(proposed != null ? proposed : reorderByRelevance(e.bullets(), jobText));
-        }
-        return result;
+    /** Experience bullets exactly as in the master resume, only reordered by relevance to the vacancy. */
+    List<List<String>> experience(String jobText) {
+        return master.experience().stream().map(e -> reorderByRelevance(e.bullets(), jobText)).toList();
     }
 
     private List<String> reorderByRelevance(List<String> bullets, String jobText) {

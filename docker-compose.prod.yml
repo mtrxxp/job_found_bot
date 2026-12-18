@@ -60,7 +60,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
-      LLM_TIMEOUT_MINUTES: ${LLM_TIMEOUT_MINUTES:-15}   # on a CPU a model answer takes minutes; answer length is capped in code
+      LLM_TIMEOUT_MINUTES: ${LLM_TIMEOUT_MINUTES:-40}   # with thinking on, one answer takes up to ~20 minutes on a CPU; length is capped in code
       JAVA_TOOL_OPTIONS: -Xmx768m
     volumes:
       - ./data:/app/data:ro          # your master resume (personal data, not stored in Git)

@@ -36,7 +36,7 @@ class CvRendererTest {
 
     @Test
     void rendersAddedSkillsInTheirOwnGroup() throws Exception {
-        byte[] pdf = renderer.render(new CvTailoring("Tailored summary text", List.of("Java"), List.of("Teamwork"), null), "Java");
+        byte[] pdf = renderer.render(new CvTailoring("Tailored summary text", List.of("Java"), List.of("Teamwork")), "Java");
         try (var doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
             String text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
             assertTrue(text.contains("Additional skills") && text.contains("Teamwork"), text);

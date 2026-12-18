@@ -72,7 +72,7 @@ public class CvDemo implements ApplicationRunner {
             } else {
                 md.append("**Summary:** ").append(t.summary()).append("\n\n**Key skills:** ").append(t.keySkills())
                         .append("\n\n**Added skills (verify!):** ").append(t.addedSkills())
-                        .append("\n\n**Experience accepted from the model:** ").append(t.experience()).append("\n\n");
+                        .append("\n\n");
             }
             log.info("[{}] {} -> cv-demo-{}.pdf, tailoring {}", n, job.title(), n, t == null ? "REJECTED" : "accepted");
         }

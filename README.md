@@ -29,7 +29,8 @@ sources ──► first filter ──► dedupe ──► page details ──►
 - **LLM review.** The local model returns a score from 1 to 10, a short reason (in Russian, because that is the language
   I read) and the technologies the posting asks for that my resume lacks. Only vacancies at or above `jobs.min-score`
   go to Telegram.
-- **Free-form CV tailoring.** The local model writes a new summary and experience bullets for each posting and may add
+- **Free-form CV tailoring.** The local model writes a new 5-sentence summary for each posting (covering the work at the employers and the own
+  project) and may add
   skills. Each vacancy gets a different opening, and earlier summaries are shown to the model so it does not repeat
   them. Skills it added are listed in the Telegram message. **Nothing it writes is verified** (see below).
 - **Telegram delivery.** One message (title, score, reason, missing skills, tailored summary, link) plus the PDF.
@@ -61,9 +62,10 @@ src/main/java/dev/jobbot/
 
 ## The CV is not fact-checked
 
-The model writes the summary, the experience bullets and the added skills freely. It can invent skills, tasks or
-numbers, so **read the whole PDF before sending it** and delete what is not true. Name, contacts, employers, dates and
-education are taken from the master resume and cannot be changed by the model. If the model gives no usable answer, the
+The model writes the summary and the added skills freely. It can invent skills, tasks or
+numbers, so **read the whole PDF before sending it** and delete what is not true. Name, contacts, employers, dates, education and
+the experience bullets are taken from the master resume and cannot be changed by the model (the bullets are only
+reordered by relevance). If the model gives no usable answer, the
 CV is built from the master with the skills and bullets reordered by relevance.
 
 ## Quick start (local)
@@ -111,7 +113,8 @@ Everything is in `src/main/resources/application.yml`; secrets come from environ
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram delivery (console output when empty) | empty |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | PostgreSQL | `localhost:5432`, `jobbot` |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Ollama endpoint and model | `http://localhost:11434`, `qwen3:8b` |
-| `LLM_TIMEOUT_MINUTES` | wait for one model answer | `10` (`15` in the production compose) |
+| `LLM_TIMEOUT_MINUTES` | wait for one model answer | `10` (`40` in the production compose) |
+| `LLM_THINKING_REVIEW`, `LLM_THINKING_TAILOR` | Qwen3 reasoning before the score / before the CV text | `true` |
 | `JOOBLE_API_KEY` | enables the Jooble source | empty (off) |
 | `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD`, `IMAP_FOLDER` | enables the e-mail alert source | Gmail host, empty user (off), `INBOX` |
 | `JOBS_RUN_ON_START` | run one cycle right after start | `false` |
@@ -155,9 +158,11 @@ server, check from it that the sources answer (a `curl` to the RSS and list URLs
 blocked). I run it on a cloud VM that is switched on only around the daily run (a start/stop schedule from 17:40 to
 20:30), which keeps the cost low.
 
-Performance note: on a CPU-only server (8 vCPU) `qwen3:8b` generates about 5 tokens per second. Qwen3's thinking mode is
-switched off (`think: false`, a regression test checks the request): with it on, one answer costs 1000+ reasoning tokens,
-that is minutes per call. The length of each answer is also capped, so a runaway generation cannot block the run.
+Performance note: on a CPU-only server (8 vCPU) `qwen3:8b` generates about 5 tokens per second. Qwen3's thinking mode
+is **on** (better scores and CV text), and it costs 1000+ reasoning tokens per answer, so one vacancy takes roughly 10-20
+minutes (score plus CV). Set `LLM_THINKING_REVIEW=false` and/or `LLM_THINKING_TAILOR=false` to trade quality for speed
+(about 1-2 minutes per vacancy). The length of thinking plus answer is capped, so a runaway generation cannot block the
+run, and the VM schedule must leave enough time for a day's vacancies.
 
 ## Responsible use
 

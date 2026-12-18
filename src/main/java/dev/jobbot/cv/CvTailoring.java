@@ -2,9 +2,8 @@ package dev.jobbot.cv;
 
 import java.util.List;
 
-/** Model answer: what to change in the CV for a vacancy. Used as written; the user checks the CV. */
-public record CvTailoring(String summary, List<String> keySkills, List<String> addedSkills,
-                          List<ExperienceBullets> experience) {
-
-    public record ExperienceBullets(List<String> bullets) {}
-}
+/**
+ * Model answer: the summary and the skills for a vacancy. Used as written; the user checks the CV. The experience bullets
+ * are not part of it: they always come from the master resume.
+ */
+public record CvTailoring(String summary, List<String> keySkills, List<String> addedSkills) {}

@@ -14,6 +14,14 @@ public class JobReviewer {
     private static final Logger log = LoggerFactory.getLogger(JobReviewer.class);
     private static final int ATTEMPTS = 3;
 
+    /** Qwen3 reasoning before the answer: a better score, but several times slower on a CPU (llm.thinking.review). */
+    @org.springframework.beans.factory.annotation.Value("${llm.thinking.review:true}")
+    private boolean thinking = true;
+
+    public void setThinking(boolean thinking) {
+        this.thinking = thinking;
+    }
+
     private static final String SYSTEM = """
             You evaluate how well a job posting fits a candidate. The posting may be written in
             English or Polish; understand both. If it requires a language level (e.g. fluent Polish,
@@ -25,7 +33,7 @@ public class JobReviewer {
             missing: technologies explicitly named in the posting that are absent from the profile.
             Never list anything that appears in the profile. Use an empty list if there are none,
             cvSummary: always an empty string (the resume is tailored separately).
-            Output the JSON object only, nothing else.
+            Think briefly (a few sentences), then output the JSON object only, nothing else.
             """;
 
     private final ChatClient client;
@@ -58,9 +66,16 @@ public class JobReviewer {
     private Review call(String model, String title, String company, String description) {
         String full = description == null ? "" : description;
         String text = full.length() > 6000 ? full.substring(0, 6000) : full;
-        // Thinking is off: Qwen3 otherwise spends 1000+ tokens on reasoning (minutes on a CPU) before the JSON answer.
-        // numPredict caps the answer length so a runaway generation cannot block the run.
-        OllamaChatOptions.Builder options = OllamaChatOptions.builder().format("json").numPredict(600).disableThinking();
+        // With thinking Qwen3 spends 1000+ tokens on reasoning (minutes on a CPU) before the JSON answer. numPredict caps
+        // thinking plus answer, so that a runaway generation cannot block the run.
+        OllamaChatOptions.Builder options = OllamaChatOptions.builder().format("json")
+                .numPredict(thinking ? 3500 : 600)
+                .numCtx(dev.jobbot.cv.CvTailor.CONTEXT_TOKENS); // same as in CvTailor, so the model is not reloaded
+        if (thinking) {
+            options.enableThinking();
+        } else {
+            options.disableThinking();
+        }
         if (model != null) {
             options.model(model);
         }

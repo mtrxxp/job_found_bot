@@ -62,7 +62,9 @@ class CvTailorPromptTest {
         OllamaApi api = OllamaApi.builder().baseUrl("http://127.0.0.1:" + fake.server().getAddress().getPort()).build();
         OllamaChatModel model = OllamaChatModel.builder().ollamaApi(api)
                 .defaultOptions(OllamaChatOptions.builder().model("qwen3:8b").build()).build();
-        return new CvTailor(ChatClient.builder(model), master);
+        CvTailor tailor = new CvTailor(ChatClient.builder(model), master);
+        tailor.setThinking(false);
+        return tailor;
     }
 
     private static String userMessage(JsonNode request) {
@@ -82,8 +84,7 @@ class CvTailorPromptTest {
                 "summary", "Junior Java Backend Developer with 14 months of experience in 2 backend roles. Works with Spring Boot "
                         + "and Docker, the stack named in the posting, and PostgreSQL for persistence. Built APIs and deployed "
                         + "containerized services to AWS.",
-                "keySkills", List.of("Spring Boot", "Docker"),
-                "experience", List.of(Map.of("bullets", List.of("Built APIs with Spring Boot.", "Deployed to AWS with Docker.")))));
+                "keySkills", List.of("Spring Boot", "Docker")));
         Fake fake = fakeOllama(json);
         try {
             CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot and Docker", List.of());
@@ -103,7 +104,7 @@ class CvTailorPromptTest {
 
     @Test
     void repeatedSummaryIsRetriedWithAHintAndStillUsedAtTheEnd() throws Exception {
-        String json = JSON.writeValueAsString(Map.of("summary", SUMMARY, "experience", new ArrayList<String>()));
+        String json = JSON.writeValueAsString(Map.of("summary", SUMMARY));
         Fake fake = fakeOllama(json);
         try {
             CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot", List.of());
@@ -122,15 +123,13 @@ class CvTailorPromptTest {
         String summary = "Shipped a Kafka pipeline for 10 million events as a senior engineer.";
         String json = JSON.writeValueAsString(Map.of("summary", summary,
                 "keySkills", List.of("Kafka"),
-                "addedSkills", List.of("Kafka", "kafka", "Docker", "Kubernetes", " "),
-                "experience", List.of(Map.of("bullets", List.of("Ran Kafka.", "Ran Kubernetes.")))));
+                "addedSkills", List.of("Kafka", "kafka", "Docker", "Kubernetes", " ")));
         Fake fake = fakeOllama(json);
         try {
             CvTailoring result = tailorFor(fake).tailor("Junior Java Developer", "Acme", "Spring Boot", List.of("Kafka"));
 
             assertEquals(summary, result.summary());
             assertEquals(List.of("Kafka", "Kubernetes"), result.addedSkills(), "duplicates and resume skills are not additions");
-            assertEquals(List.of("Ran Kafka.", "Ran Kubernetes."), result.experience().get(0).bullets());
         } finally {
             fake.server().stop(0);
         }
@@ -155,8 +154,45 @@ class CvTailorPromptTest {
         }
     }
 
+    @Test
+    void templateWordsTriggerARetry() throws Exception {
+        Fake fake = fakeOllama(JSON.writeValueAsString(Map.of("summary",
+                "Engineered robust and scalable payment systems, ensuring reliable cloud deployment of a licensing backend.")));
+        try {
+            CvTailoring result = tailorFor(fake).tailor("Java Developer", "Acme", "Spring Boot", List.of());
+
+            assertNotNull(result, "used after the last attempt");
+            assertEquals(3, fake.requests().size());
+            assertTrue(userMessage(fake.requests().get(0)).contains("FOCUS: besides the projects, stress"));
+        } finally {
+            fake.server().stop(0);
+        }
+    }
+
     private static String opening(String message) {
         return message.lines().filter(l -> l.startsWith("OPENING:")).findFirst().orElseThrow();
+    }
+
+    @Test
+    void thinkingIsOnByDefaultAndTheSummaryMustCoverTheProjects() throws Exception {
+        Fake fake = fakeOllama(JSON.writeValueAsString(Map.of("summary", "Wrote a bot in Spring Boot that scores vacancies with a local model.")));
+        try {
+            OllamaApi api = OllamaApi.builder().baseUrl("http://127.0.0.1:" + fake.server().getAddress().getPort()).build();
+            OllamaChatModel model = OllamaChatModel.builder().ollamaApi(api)
+                    .defaultOptions(OllamaChatOptions.builder().model("qwen3:8b").build()).build();
+            new CvTailor(ChatClient.builder(model), master).tailor("Java Developer", "Acme", "Spring Boot", List.of());
+
+            JsonNode request = fake.requests().get(0);
+            assertTrue(request.path("think").asBoolean(false), "thinking is on by default");
+            assertEquals(6000, request.path("options").path("num_predict").asInt());
+            assertEquals(12288, request.path("options").path("num_ctx").asInt());
+            assertTrue(request.toString().contains("THE SUMMARY IS WHERE THE WORK AND THE PROJECTS GO"));
+            assertTrue(request.toString().contains("exactly 5 sentences"));
+            assertFalse(request.toString().contains("\\\"experience\\\""), "no experience field is asked for");
+            assertTrue(request.toString().contains("ENTRY 1 of 1: Developer, Acme"), "entries are numbered in the facts");
+        } finally {
+            fake.server().stop(0);
+        }
     }
 
     @Test

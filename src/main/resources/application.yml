@@ -24,6 +24,13 @@ telegram:
   token: ${TELEGRAM_TOKEN:}
   chat-id: ${TELEGRAM_CHAT_ID:}
 
+# Qwen3 reasons before it answers: better scores and CV text, but several times slower on a CPU.
+# Switch one of them off with LLM_THINKING_REVIEW=false / LLM_THINKING_TAILOR=false.
+llm:
+  thinking:
+    review: ${LLM_THINKING_REVIEW:true}
+    tailor: ${LLM_THINKING_TAILOR:true}
+
 jobs:
   # Schedule: once a day at 18:00 Warsaw time. Spring cron format: second minute hour day month weekday.
   # On startup the bot does not poll anything and waits for the next 18:00. If the machine is off at that time, the run is skipped.

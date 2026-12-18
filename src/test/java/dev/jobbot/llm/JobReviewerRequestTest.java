@@ -21,8 +21,8 @@ import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 
 /**
- * Talks to a fake Ollama and checks the request the bot really sends: thinking must be off and the answer length capped,
- * otherwise Qwen3 spends minutes reasoning on a CPU and the JSON answer gets cut off.
+ * Talks to a fake Ollama and checks the request the bot really sends: the think flag is explicit and the length of
+ * thinking plus answer is capped, so a runaway generation cannot block the run.
  */
 class JobReviewerRequestTest {
 
@@ -30,6 +30,20 @@ class JobReviewerRequestTest {
 
     @Test
     void sendsThinkFalseJsonFormatAndAnswerLimit() throws Exception {
+        JsonNode request = send(false);
+        assertEquals(false, request.get("think").asBoolean(true), "thinking must be switched off");
+        assertEquals(600, request.path("options").path("num_predict").asInt());
+    }
+
+    @Test
+    void thinkingIsOnByDefaultWithALargerLimit() throws Exception {
+        JsonNode request = send(null);
+        assertEquals(true, request.get("think").asBoolean(false), "thinking is on by default");
+        assertEquals(3500, request.path("options").path("num_predict").asInt());
+        assertEquals(12288, request.path("options").path("num_ctx").asInt(), "default 4096 would cut thinking off");
+    }
+
+    private JsonNode send(Boolean thinking) throws Exception {
         AtomicReference<String> body = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/chat", exchange -> {
@@ -53,17 +67,19 @@ class JobReviewerRequestTest {
                     List.of(new Experience("Dev", "Acme", "2025", List.of("Built APIs."))),
                     List.of(new Education("BSc", "Uni", "2024")), "English", "consent");
 
-            Review review = new JobReviewer(ChatClient.builder(model), master)
-                    .review("Junior Java Developer", "Acme", "Spring Boot, PostgreSQL");
+            JobReviewer reviewer = new JobReviewer(ChatClient.builder(model), master);
+            if (thinking != null) {
+                reviewer.setThinking(thinking);
+            }
+            Review review = reviewer.review("Junior Java Developer", "Acme", "Spring Boot, PostgreSQL");
 
             assertEquals(8, review.score());
             JsonNode request = JSON.readTree(body.get());
             assertTrue(request.has("think"), "request must carry the think field");
-            assertEquals(false, request.get("think").asBoolean(true), "thinking must be switched off");
             assertEquals("json", request.path("format").asText());
-            assertEquals(600, request.path("options").path("num_predict").asInt());
             assertEquals("qwen3:8b", request.path("model").asText());
             assertEquals(false, request.path("stream").asBoolean(true));
+            return request;
         } finally {
             server.stop(0);
         }

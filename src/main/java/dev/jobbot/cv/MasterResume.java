@@ -35,12 +35,13 @@ public record MasterResume(
         sb.append("Skills:\n");
         skills.forEach(g -> sb.append("- ").append(g.name()).append(": ")
                 .append(String.join(", ", g.items())).append('\n'));
-        sb.append("Experience:\n");
-        experience.forEach(e -> {
-            sb.append("- ").append(e.role()).append(", ").append(e.company())
-                    .append(" (").append(e.period()).append(")\n");
+        sb.append("Work experience (each entry is a separate employer; its bullets belong to it alone):\n");
+        for (int i = 0; i < experience.size(); i++) {
+            Experience e = experience.get(i);
+            sb.append("- ENTRY ").append(i + 1).append(" of ").append(experience.size()).append(": ").append(e.role())
+                    .append(", ").append(e.company()).append(" (").append(e.period()).append(")\n");
             e.bullets().forEach(b -> sb.append("  * ").append(b).append('\n'));
-        });
+        }
         sb.append("Languages: ").append(languages).append('\n');
         return sb.toString();
     }
