@@ -184,12 +184,38 @@ class CvTailorPromptTest {
 
             JsonNode request = fake.requests().get(0);
             assertTrue(request.path("think").asBoolean(false), "thinking is on by default");
-            assertEquals(6000, request.path("options").path("num_predict").asInt());
+            assertEquals(7000, request.path("options").path("num_predict").asInt());
             assertEquals(12288, request.path("options").path("num_ctx").asInt());
             assertTrue(request.toString().contains("THE SUMMARY IS WHERE THE WORK AND THE PROJECTS GO"));
             assertTrue(request.toString().contains("exactly 5 sentences"));
+            assertTrue(request.toString().contains("letterParagraphs"), "the cover letter is asked for in the same call");
+            assertTrue(request.toString().contains("Name: Jane Doe"), "the letter needs the name");
             assertFalse(request.toString().contains("\\\"experience\\\""), "no experience field is asked for");
             assertTrue(request.toString().contains("ENTRY 1 of 1: Developer, Acme"), "entries are numbered in the facts");
+        } finally {
+            fake.server().stop(0);
+        }
+    }
+
+    @Test
+    void coverLetterIsKeptAndAvoidedWordsTriggerARetry() throws Exception {
+        String json = JSON.writeValueAsString(Map.of(
+                "summary", "Built a licensing backend in Spring Boot and a YouTube data collector for a client project.",
+                "letterGreeting", " Dear Acme Team, ",
+                "letterParagraphs", List.of("I like backend work.", " ", "I built a licensing backend that leverages Spring Boot.", "Let us talk.")));
+        Fake fake = fakeOllama(json);
+        try {
+            CvTailor tailor = tailorFor(fake);
+            tailor.setSummaryAvoid("youtube, scrap");
+            tailor.setSummaryFocus("Stress the licensing backend.");
+            CvTailoring result = tailor.tailor("Java Developer", "Acme", "Spring Boot", List.of());
+
+            assertEquals(3, fake.requests().size(), "the avoided word makes the summary be asked for again");
+            assertEquals("Dear Acme Team,\n\nI like backend work.\n\nI built a licensing backend that uses Spring Boot.\n\nLet us talk.\n\nJane Doe",
+                    result.coverLetter(), "assembled from the parts, blank paragraphs dropped, filler cleaned");
+            String user = userMessage(fake.requests().get(0));
+            assertTrue(user.contains("NEVER mention these in the summary: youtube, scrap"), user);
+            assertTrue(user.contains("GUIDANCE FROM THE CANDIDATE: Stress the licensing backend."), user);
         } finally {
             fake.server().stop(0);
         }

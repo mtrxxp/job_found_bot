@@ -26,13 +26,25 @@ sources ──► first filter ──► dedupe ──► page details ──►
   exact level, that level wins over the title.
 - **Deduplication.** By URL and by a normalized `company + title` key, so the same job on two sites or reposted twice is
   sent once.
+- **Cheap checks before the model.** Required years of experience above `jobs.prefilter.max-years`, a required foreign
+  language (English, Polish, Ukrainian and Russian are never a reason), and a salary below `jobs.prefilter.min-salary-pln`
+  reject a vacancy without a model call; a text that is silent or unclear always goes on. For the sites listed in
+  `jobs.liveness-hosts` the vacancy page is opened once more before the review, and a closed one (404/410 or a closure
+  notice) is dropped. Pages of services that are read only through e-mail alerts are never opened. Salary ranges found in
+  the text are shown in the Telegram message.
 - **LLM review.** The local model returns a score from 1 to 10, a short reason (in Russian, because that is the language
   I read) and the technologies the posting asks for that my resume lacks. Only vacancies at or above `jobs.min-score`
   go to Telegram.
-- **Free-form CV tailoring.** The local model writes a new 5-sentence summary for each posting (covering the work at the employers and the own
-  project) and may add
+- **Free-form CV tailoring.** The local model writes a new 5-sentence summary for each posting (the work at the employers, the own project and the
+  experience) and a cover letter in the language of the posting (sent as a separate message; the summary itself only lives in
+  the PDF), and may add
   skills. Each vacancy gets a different opening, and earlier summaries are shown to the model so it does not repeat
   them. Skills it added are listed in the Telegram message. **Nothing it writes is verified** (see below).
+- **Status buttons and statistics.** Under every vacancy there are buttons (applied, skipped, interview, refused, offer).
+  The bot reads the presses while it runs (it only makes outgoing requests, no webhook; Telegram keeps unread events for
+  24 hours, so the hours when the machine is off are covered). On Sundays the daily run ends with the same statistics as a weekly digest. `/stats` answers with the funnel (applied, interviews,
+  conversion), results by score and source, and the skills that were missing most often in the last 30 days. Only
+  the configured chat can press the buttons.
 - **Telegram delivery.** One message (title, score, reason, missing skills, tailored summary, link) plus the PDF.
 - **Scheduling.** A cron job runs once a day (18:00 Europe/Warsaw by default).
 - **Containerized.** `docker-compose.prod.yml` starts the bot, PostgreSQL and Ollama (it downloads the model on first
@@ -48,6 +60,7 @@ OpenHTMLToPDF · Jakarta Mail (IMAP) · JUnit 5 · Docker / Docker Compose · Gi
 ```
 src/main/java/dev/jobbot/
 ├── JobScheduler.java        cron entry point: collect -> filter -> review -> tailor -> notify
+├── stats/JobStats           the text of /stats
 ├── source/                  JobSource and its implementations
 │   ├── RssJobSource, NoFluffRssSource     RSS list + vacancy page details
 │   ├── JustJoinSource                     list and details from embedded JSON-LD
@@ -57,12 +70,12 @@ src/main/java/dev/jobbot/
 ├── storage/                 JobEntity, JobRepository, DedupeKey (company + title)
 ├── llm/                     JobReviewer (score), Review, ModelComparison (compare models on real postings)
 ├── cv/                      MasterResume, CvTailor, CvRenderer (PDF), CvDemo
-└── notify/TelegramNotifier  sendMessage + sendDocument
+└── notify/                  TelegramNotifier (messages, buttons), TelegramUpdates (button presses, /stats)
 ```
 
 ## The CV is not fact-checked
 
-The model writes the summary and the added skills freely. It can invent skills, tasks or
+The model writes the summary, the cover letter and the added skills freely. It can invent skills, tasks or
 numbers, so **read the whole PDF before sending it** and delete what is not true. Name, contacts, employers, dates, education and
 the experience bullets are taken from the master resume and cannot be changed by the model (the bullets are only
 reordered by relevance). If the model gives no usable answer, the
@@ -114,7 +127,7 @@ Everything is in `src/main/resources/application.yml`; secrets come from environ
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | PostgreSQL | `localhost:5432`, `jobbot` |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Ollama endpoint and model | `http://localhost:11434`, `qwen3:8b` |
 | `LLM_TIMEOUT_MINUTES` | wait for one model answer | `10` (`40` in the production compose) |
-| `LLM_THINKING_REVIEW`, `LLM_THINKING_TAILOR` | Qwen3 reasoning before the score / before the CV text | `true` |
+| `LLM_THINKING_REVIEW`, `LLM_THINKING_TAILOR` | Qwen3 reasoning before the score / before the CV text | `false` / `true` |
 | `JOOBLE_API_KEY` | enables the Jooble source | empty (off) |
 | `IMAP_HOST`, `IMAP_USER`, `IMAP_PASSWORD`, `IMAP_FOLDER` | enables the e-mail alert source | Gmail host, empty user (off), `INBOX` |
 | `JOBS_RUN_ON_START` | run one cycle right after start | `false` |
@@ -123,7 +136,8 @@ Notable `jobs.*` settings: `cron` and `zone` (schedule), `min-score` (Telegram t
 (list pages with level and city filters in the URL), `jooble.queries`, `email.alerts` (sender and link pattern per
 service) and the `filter` word lists for technology, level, accepted titles, excluded levels and locations.
 
-Your resume lives in `data/master-resume.yml` (ignored by Git). `data/master-resume.example.yml` shows the format. The
+Your resume lives in `data/master-resume.yml` (ignored by Git). The same file may hold a private `cv:` block
+(`summary-avoid` words and a free-text `summary-focus` for the summary, see the example file). `data/master-resume.example.yml` shows the format. The
 model starts from the facts in this file but may go beyond them.
 
 ## Tests
@@ -158,11 +172,12 @@ server, check from it that the sources answer (a `curl` to the RSS and list URLs
 blocked). I run it on a cloud VM that is switched on only around the daily run (a start/stop schedule from 17:40 to
 20:30), which keeps the cost low.
 
-Performance note: on a CPU-only server (8 vCPU) `qwen3:8b` generates about 5 tokens per second. Qwen3's thinking mode
-is **on** (better scores and CV text), and it costs 1000+ reasoning tokens per answer, so one vacancy takes roughly 10-20
-minutes (score plus CV). Set `LLM_THINKING_REVIEW=false` and/or `LLM_THINKING_TAILOR=false` to trade quality for speed
-(about 1-2 minutes per vacancy). The length of thinking plus answer is capped, so a runaway generation cannot block the
-run, and the VM schedule must leave enough time for a day's vacancies.
+Performance note: on a CPU-only server (8 vCPU) `qwen3:8b` generates about 5 tokens per second. Qwen3's thinking mode is
+**off for the score** (about a minute per vacancy) and **on for the CV text and the cover letter** (better writing, but
+1000+ reasoning tokens: roughly 10-15 minutes per vacancy that reaches Telegram). `LLM_THINKING_TAILOR=false` makes the
+text step several times faster; `LLM_THINKING_REVIEW=true` turns reasoning on for the score as well. The length of thinking
+plus answer is capped, so a runaway generation cannot block the run, and the VM schedule must leave enough time for a day's
+vacancies.
 
 ## Responsible use
 

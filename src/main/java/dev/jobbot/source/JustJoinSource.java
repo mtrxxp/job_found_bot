@@ -84,6 +84,7 @@ public class JustJoinSource implements JobSource {
         if (text.length() > 8000) {
             text = text.substring(0, 8000);
         }
+        text = (text + salaryLine(posting.path("baseSalary"))).strip();
         String company = posting.path("hiringOrganization").path("name").asText(null);
         JsonNode place = posting.path("jobLocation");
         if (place.isArray() && !place.isEmpty()) {
@@ -93,6 +94,17 @@ public class JustJoinSource implements JobSource {
         String base = job.location() == null ? "" : job.location();
         String location = locality == null || locality.equalsIgnoreCase(base) ? base : (base + " " + locality).trim();
         return job.withDetails(company, text, null, location);
+    }
+
+    /** " Salary: 20000 - 25000 PLN / month" from the schema.org baseSalary, or an empty string. */
+    static String salaryLine(JsonNode salary) {
+        JsonNode value = salary.path("value");
+        if (!value.has("minValue") || !value.has("maxValue")) {
+            return "";
+        }
+        String unit = value.path("unitText").asText("MONTH").toLowerCase();
+        return " Salary: " + value.path("minValue").asText() + " - " + value.path("maxValue").asText() + " "
+                + salary.path("currency").asText("PLN") + " / " + unit + ".";
     }
 
     private static List<JsonNode> jsonLd(Document doc) {

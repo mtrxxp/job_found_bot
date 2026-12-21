@@ -30,15 +30,15 @@ class JobReviewerRequestTest {
 
     @Test
     void sendsThinkFalseJsonFormatAndAnswerLimit() throws Exception {
-        JsonNode request = send(false);
+        JsonNode request = send(null);
         assertEquals(false, request.get("think").asBoolean(true), "thinking must be switched off");
         assertEquals(600, request.path("options").path("num_predict").asInt());
     }
 
     @Test
-    void thinkingIsOnByDefaultWithALargerLimit() throws Exception {
-        JsonNode request = send(null);
-        assertEquals(true, request.get("think").asBoolean(false), "thinking is on by default");
+    void thinkingCanBeSwitchedOnWithALargerLimit() throws Exception {
+        JsonNode request = send(true);
+        assertEquals(true, request.get("think").asBoolean(false), "thinking is on when asked for");
         assertEquals(3500, request.path("options").path("num_predict").asInt());
         assertEquals(12288, request.path("options").path("num_ctx").asInt(), "default 4096 would cut thinking off");
     }

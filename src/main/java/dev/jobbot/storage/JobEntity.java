@@ -53,6 +53,14 @@ public class JobEntity {
     @Column(length = 2000)
     private String cvSummary;
 
+    /** The salary range from the posting, as written (best effort), null when none was found. */
+    @Column(length = 120)
+    private String salary;
+
+    /** What the user did with the sent vacancy (a {@link Stage} name), null while undecided. */
+    @Column(length = 20)
+    private String stage;
+
     protected JobEntity() {}
 
     public JobEntity(String url, String title, String company, String source, String description) {
@@ -85,6 +93,20 @@ public class JobEntity {
 
     public void reject() {
         this.status = JobStatus.REJECTED;
+    }
+
+    public String getSalary() { return salary; }
+
+    public void setSalary(String salary) {
+        this.salary = salary == null ? null : salary.substring(0, Math.min(salary.length(), 120));
+    }
+
+    public Stage getStage() {
+        return stage == null ? null : Stage.valueOf(stage);
+    }
+
+    public void setStage(Stage stage) {
+        this.stage = stage == null ? null : stage.name();
     }
 
     public String getDescription() { return description; }

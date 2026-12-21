@@ -27,6 +27,7 @@ public record MasterResume(
      */
     public String asFactsText() {
         StringBuilder sb = new StringBuilder();
+        sb.append("Name: ").append(name).append('\n');
         sb.append("Current role: ").append(title).append('\n');
         sb.append("Facts about the candidate (rephrase and reorder them, never repeat these sentences as they are):\n");
         for (String fact : summaryFacts()) {

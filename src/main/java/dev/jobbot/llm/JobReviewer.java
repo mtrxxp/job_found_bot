@@ -14,9 +14,9 @@ public class JobReviewer {
     private static final Logger log = LoggerFactory.getLogger(JobReviewer.class);
     private static final int ATTEMPTS = 3;
 
-    /** Qwen3 reasoning before the answer: a better score, but several times slower on a CPU (llm.thinking.review). */
-    @org.springframework.beans.factory.annotation.Value("${llm.thinking.review:true}")
-    private boolean thinking = true;
+    /** Qwen3 reasoning before the answer: off by default (the score takes about a minute instead of five on a CPU). */
+    @org.springframework.beans.factory.annotation.Value("${llm.thinking.review:false}")
+    private boolean thinking = false;
 
     public void setThinking(boolean thinking) {
         this.thinking = thinking;
@@ -33,7 +33,7 @@ public class JobReviewer {
             missing: technologies explicitly named in the posting that are absent from the profile.
             Never list anything that appears in the profile. Use an empty list if there are none,
             cvSummary: always an empty string (the resume is tailored separately).
-            Think briefly (a few sentences), then output the JSON object only, nothing else.
+            Output the JSON object only, nothing else.
             """;
 
     private final ChatClient client;

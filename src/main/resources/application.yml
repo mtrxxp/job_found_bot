@@ -3,6 +3,10 @@ spring:
     import: optional:file:./data/master-resume.yml
   application:
     name: job-bot
+  task:
+    scheduling:
+      pool:
+        size: 2   # the Telegram button polling must keep running while a long daily cycle occupies the first thread
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/jobbot}
     username: ${DB_USER:jobbot}
@@ -24,11 +28,11 @@ telegram:
   token: ${TELEGRAM_TOKEN:}
   chat-id: ${TELEGRAM_CHAT_ID:}
 
-# Qwen3 reasons before it answers: better scores and CV text, but several times slower on a CPU.
-# Switch one of them off with LLM_THINKING_REVIEW=false / LLM_THINKING_TAILOR=false.
+# Qwen3 reasons before it answers: better text, but several times slower on a CPU. On for the CV text, off for the score.
+# Switch with LLM_THINKING_REVIEW=true/false and LLM_THINKING_TAILOR=true/false.
 llm:
   thinking:
-    review: ${LLM_THINKING_REVIEW:true}
+    review: ${LLM_THINKING_REVIEW:false}
     tailor: ${LLM_THINKING_TAILOR:true}
 
 jobs:
@@ -40,6 +44,15 @@ jobs:
   run-on-start: ${JOBS_RUN_ON_START:false}
   # Send to Telegram when the score is >= the threshold (try 6-7)
   min-score: 6
+  # Checked without the model before a vacancy gets a score (an unclear text never rejects):
+  # required years of experience above max-years, a required foreign language (not EN/PL/UA/RU), salary below the minimum
+  # (PLN per month, 0 = off).
+  prefilter:
+    max-years: 2
+    min-salary-pln: 0
+  # Hosts whose vacancy page is opened again before the review to see that it is still open. Pages of services that are read
+  # only through e-mail alerts are never opened.
+  liveness-hosts: nofluffjobs.com,justjoin.it
   # Ollama answer timeout, minutes
   llm-timeout-minutes: ${LLM_TIMEOUT_MINUTES:10}
   # NoFluffJobs RSS (verified). Text and level are taken from the vacancy page

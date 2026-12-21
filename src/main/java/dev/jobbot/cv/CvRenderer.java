@@ -152,6 +152,9 @@ public class CvRenderer {
     }
 
     private static String esc(String s) {
-        return HtmlUtils.htmlEscape(s == null ? "" : s);
+        // typographic quotes and dashes are not in the PDF's standard font and vanish ("Morph AI's" became "Morph AIs")
+        String plain = s == null ? "" : s.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201c', '"')
+                .replace('\u201d', '"').replace('\u2013', '-').replace('\u2014', '-');
+        return HtmlUtils.htmlEscape(plain);
     }
 }

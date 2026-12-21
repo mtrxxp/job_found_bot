@@ -1,5 +1,6 @@
 package dev.jobbot.cv;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,6 +14,21 @@ class CvTailorTest {
     @Test
     void copyOfMasterIsTooSimilar() {
         assertTrue(CvTailor.tooSimilar(MASTER, MASTER, 0.6));
+    }
+
+    @Test
+    void polishPostingsGetAPolishLetterLanguage() {
+        assertTrue(CvTailor.isPolish("Poszukujemy Java Developera. Wymagania: znajomość Spring Boot, mile widziane doświadczenie. Oferujemy pracę w zespole."));
+        assertFalse(CvTailor.isPolish("We are looking for a Java developer with Spring Boot. Our team offers remote work and you will grow."));
+        assertFalse(CvTailor.isPolish(""));
+    }
+
+    @Test
+    void deflateRemovesFillerWithoutBreakingTheSentence() {
+        assertEquals("Built Job Bot, a Java app that uses local LLMs.", CvTailor.deflate("Built Job Bot, a Java app that leverages local LLMs."));
+        assertEquals("Combined 14 months of experience with practice.", CvTailor.deflate("Combined 14 months of hands-on experience with practice."));
+        assertEquals("Deployed an API with Docker.", CvTailor.deflate("Deployed a scalable API with Docker, ensuring reliable uptime."));
+        assertEquals("I want to deliver solutions.", CvTailor.deflate("I want to deliver scalable solutions."));
     }
 
     @Test

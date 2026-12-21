@@ -4,6 +4,11 @@
 # For each vacancy the bot rewrites the summary, picks key skills, reorders skills and reorders/rewords experience bullets.
 # Numbers and experience bullets come only from this file, so write only what is true there. The bot may also add a few
 # skills that a posting names (soft skills, related technologies); they are flagged in the Telegram message for you to check.
+# Optional private settings for the model that writes the CV (uncomment to use):
+# cv:
+#   summary-avoid: kubernetes, scraping        # words that must never appear in the generated summary
+#   summary-focus: >-                          # free-text guidance for the summary
+#     Put the weight on the order service and on the personal project.
 resume:
   name: Jane Doe
   title: Junior Java Backend Developer

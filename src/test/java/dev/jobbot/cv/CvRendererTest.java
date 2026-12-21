@@ -35,8 +35,18 @@ class CvRendererTest {
     }
 
     @Test
+    void typographicApostropheSurvivesInThePdf() throws Exception {
+        byte[] pdf = renderer.render(new CvTailoring("Built the backend for Morph AI\u2019s marketing site \u2013 licensing and activation.",
+                List.of(), List.of(), null), "Java");
+        try (var doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+            String text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
+            assertTrue(text.contains("Morph AI's marketing site - licensing"), text);
+        }
+    }
+
+    @Test
     void rendersAddedSkillsInTheirOwnGroup() throws Exception {
-        byte[] pdf = renderer.render(new CvTailoring("Tailored summary text", List.of("Java"), List.of("Teamwork")), "Java");
+        byte[] pdf = renderer.render(new CvTailoring("Tailored summary text", List.of("Java"), List.of("Teamwork"), null), "Java");
         try (var doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
             String text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
             assertTrue(text.contains("Additional skills") && text.contains("Teamwork"), text);
